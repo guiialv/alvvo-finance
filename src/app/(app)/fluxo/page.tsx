@@ -74,7 +74,8 @@ export default async function FluxoPage({ searchParams }: { searchParams: Promis
         </div>
         {flow ? <Sankey data={flow} /> : <Empty icon="flow">Sem receitas ou despesas neste período. <Link className="font-medium text-brand" href="/faturas/importar">Importe faturas e extratos →</Link></Empty>}
         <div className="mt-3 space-y-1 text-[11px] text-ink/45">
-          {cash.faturas.valor > 0 && <p>Faturas pagas no período: {formatBRL(cash.faturas.valor)}{cash.faturas.abertas ? ` · ${cash.faturas.abertas} aberta(s) por categoria` : ""}{cash.faturas.semDetalhe ? ` · ${cash.faturas.semDetalhe} sem a fatura importada (aparece em “A classificar”)` : ""}.</p>}
+          {cash.faturas.valor > 0 && <p>Faturas pagas no período: {formatBRL(cash.faturas.valor)}{cash.faturas.abertas ? ` · ${cash.faturas.abertas} aberta(s) por categoria` : ""}{cash.faturas.semDetalhe ? ` · ${cash.faturas.semDetalhe} sem a fatura importada (aparece em “A classificar”)` : ""}{cash.faturas.fora > 0.5 ? ` · ${formatBRL(cash.faturas.fora)} dessas faturas não contam como gasto pessoal (reembolsos, custos PJ e transferências)` : ""}.</p>}
+          {cash.foraDoExtrato > 0 && <p>Inclui {formatBRL(cash.foraDoExtrato)} pagos fora das contas importadas (marcados como pagos na Agenda ou lançados à mão).</p>}
           {(cash.transfers.entrou > 0 || cash.transfers.saiu > 0) && <p>Fora do fluxo (não são renda nem gasto): transferências entre suas contas, empréstimos e PIX no crédito — entrou {formatBRL(cash.transfers.entrou)}, saiu {formatBRL(cash.transfers.saiu)}.</p>}
           {cash.competencia.length > 0 && <p>Sem extrato importado em {cash.competencia.map(cycleLabel).join(", ")}: {cash.competencia.length === cycles.length ? "este período usa" : "esses ciclos usam"} as compras do cartão no mês da fatura (competência).</p>}
           <p>Passe o mouse sobre as faixas para ver os valores.</p>

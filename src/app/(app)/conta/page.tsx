@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { requireArea } from "@/lib/context";
-import { categoryIndex, fetchAll, loadAccounts, loadCategories, loadMembers, type Transaction } from "@/lib/data";
+import { categoryIndex, fetchAll, loadAccounts, loadCategories, loadMembers, loadTransactions, type Transaction } from "@/lib/data";
+import { toCashView } from "@/lib/cash-flow";
+import { buildFlow } from "@/lib/flow";
 import { formatBRL, formatDateBR } from "@/lib/format";
 import { groupColor } from "@/lib/theme";
 import { buildTxViews, toCatLite, toMemberLite } from "@/lib/tx-view";
@@ -83,6 +85,12 @@ export default async function ContaCorrentePage({ searchParams }: { searchParams
     catSum.set(t.category_id ?? "_", (catSum.get(t.category_id ?? "_") ?? 0) + v);
   }
   const topCats = [...catSum.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  // Mesma régua da Visão geral, do Fluxo e de Lançamentos, para explicar a diferença em relação ao extrato
+  const pCats = cats.filter((c) => c.scope === "pessoal");
+  const mesCycles = [...new Set(monthTx.map((t) => t.cycle))];
+  const cv = mesCycles.length ? await toCashView(ctx, await loadTransactions(ctx, { scope: "pessoal", cycles: mesCycles }), pCats, mesCycles) : null;
+  const fl = cv ? buildFlow(cv.txs.filter((t) => mesCycles.includes(t.cycle)), pCats) : null;
+  const investido = monthTx.filter((t) => kindOf(t) === "investimento").reduce((a, t) => a + (flowOf(t) === "saida" ? abs(t) : -abs(t)), 0);
   const faturasPagas = monthTx.filter((t) => t.category_id && byId.get(t.category_id)?.name === "Pagamento de fatura");
 
   const views = await buildTxViews(ctx, items, accounts);
@@ -115,9 +123,32 @@ export default async function ContaCorrentePage({ searchParams }: { searchParams
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="card"><div className="label">Renda do mês</div><div className="mt-1 text-[26px] font-semibold tabular-nums text-emerald-800">{formatBRL(s.renda)}</div><div className="mt-1 text-xs text-ink/50">entrou {formatBRL(s.entradas)} na conta</div></div>
         <div className="card"><div className="label">Gastos pela conta</div><div className="mt-1 text-[26px] font-semibold tabular-nums">{formatBRL(s.gasto)}</div><div className="mt-1 text-xs text-ink/50">PIX, boletos, débitos e tarifas (já descontados reembolsos)</div></div>
-        <div className="card"><div className="label">Faturas e transferências</div><div className="mt-1 text-[26px] font-semibold tabular-nums">{formatBRL(s.neutro)}</div><div className="mt-1 text-xs text-ink/50">{faturasPagas.length ? `${faturasPagas.length} fatura(s) paga(s) · ` : ""}não contam como gasto</div></div>
+        <div className="card"><div className="label">Faturas, investimentos e transferências</div><div className="mt-1 text-[26px] font-semibold tabular-nums">{formatBRL(s.neutro)}</div><div className="mt-1 text-xs text-ink/50">{[faturasPagas.length ? `${faturasPagas.length} fatura(s) ${formatBRL(faturasPagas.reduce((a, t) => a + abs(t), 0))}` : "", investido > 0 ? `investido ${formatBRL(investido)}` : "", (s.neutro - investido - faturasPagas.reduce((a, t) => a + abs(t), 0)) > 0.5 ? `transferências ${formatBRL(s.neutro - investido - faturasPagas.reduce((a, t) => a + abs(t), 0))}` : ""].filter(Boolean).join(" · ")} · não contam como gasto</div></div>
         <div className="card"><div className="label">Saldo do mês</div><div className={`mt-1 text-[26px] font-semibold tabular-nums ${s.liquido < 0 ? "text-loss" : ""}`}>{formatBRL(s.liquido)}</div><div className="mt-1 text-xs text-ink/50">entradas − saídas de {mesLabel(mes)}</div></div>
       </div>
+
+      {fl && cv && mesCycles.length === 1 && (() => {
+        const transfLiq = cv.transfers.saiu - cv.transfers.entrou;
+        const partes: [string, number][] = [
+          ["saldo da conta no mês", s.liquido],
+          ["parte das faturas que não é gasto pessoal (reembolsos, custos PJ e transferências)", cv.faturas.fora],
+          ["transferências líquidas entre contas próprias", transfLiq],
+          ["pagos fora das contas importadas (Agenda ou lançamento manual)", -cv.foraDoExtrato],
+        ];
+        const resto = fl.saldo - partes.reduce((a, [, v]) => a + v, 0);
+        if (Math.abs(resto) > 1) partes.push(["outros ajustes do critério de caixa", resto]);
+        return (
+          <details className="mt-4 rounded-2xl border border-[#e2d8c6] bg-surface px-4 py-3 text-sm text-ink/70">
+            <summary className="cursor-pointer">Esta página mostra o extrato. Na Visão geral, no Fluxo e em Lançamentos, a {fl.saldo >= 0 ? "sobra" : "falta"} de {mesLabel(mes)} é <b className="tabular-nums text-ink">{formatBRL(Math.abs(fl.saldo))}</b>. Ver a conciliação</summary>
+            <ul className="mt-2 space-y-1 text-[13px]">
+              {partes.filter(([, v], i) => i === 0 || Math.abs(v) > 0.5).map(([l, v], i) => (
+                <li key={l} className="flex justify-between gap-4"><span>{i === 0 ? "" : v >= 0 ? "+ " : "− "}{l}</span><span className="tabular-nums">{formatBRL(i === 0 ? v : Math.abs(v))}</span></li>
+              ))}
+              <li className="flex justify-between gap-4 border-t border-[#e2d8c6] pt-1 font-semibold text-ink"><span>= {fl.saldo >= 0 ? "sobra" : "falta"} do mês (renda − despesas − investimentos)</span><span className="tabular-nums">{formatBRL(fl.saldo)}</span></li>
+            </ul>
+          </details>
+        );
+      })()}
 
       <div className="mt-5 grid gap-4 xl:grid-cols-[1fr_320px]">
         <div className="min-w-0">

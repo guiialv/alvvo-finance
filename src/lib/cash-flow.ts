@@ -11,7 +11,9 @@ export interface CashView {
   /** Transferências e empréstimos que passaram pela conta (não são renda nem gasto) */
   transfers: { entrou: number; saiu: number };
   /** Faturas pagas no período que foram abertas por categoria / sem detalhe */
-  faturas: { abertas: number; semDetalhe: number; valor: number };
+  faturas: { abertas: number; semDetalhe: number; valor: number; fora: number };
+  /** Contas pagas fora das contas importadas (marcadas como pagas na Agenda ou lançadas à mão, sem conta) */
+  foraDoExtrato: number;
 }
 
 /**
@@ -58,11 +60,18 @@ export async function toCashView(ctx: Ctx, txs: Transaction[], cats: Category[],
 
   const out: Transaction[] = [];
   const transfers = { entrou: 0, saiu: 0 };
-  const faturas = { abertas: 0, semDetalhe: 0, valor: 0 };
+  const faturas = { abertas: 0, semDetalhe: 0, valor: 0, fora: 0 };
+  let foraDoExtrato = 0;
+  const extratoTx = all.filter((t) => t.source === "extrato");
+  // Pago fora das contas importadas (Agenda ou lançamento manual sem conta). Se o extrato já trouxer o mesmo valor
+  // em até 7 dias, vale o extrato — evita contar duas vezes.
+  const pagoFora = (t: Tx) => (t.source === "agenda" || t.source === "manual") && !t.account_id
+    && !extratoTx.some((e) => Math.abs(Math.abs(Number(e.amount)) - Math.abs(Number(t.amount))) < 0.01 && Math.abs(Date.parse(e.date) - Date.parse(t.date)) <= 7 * 86400000);
   for (const t of all) {
     const cash = cashCycles.has(t.cycle);
     if (!cash) { out.push(t); continue; } // sem extrato no ciclo: competência
-    if (t.source !== "extrato") continue; // compras no cartão entram pela fatura paga
+    if (t.source !== "extrato" && !pagoFora(t)) continue; // compras no cartão entram pela fatura paga
+    if (t.source !== "extrato" && cycles.includes(t.cycle)) foraDoExtrato += Math.abs(Number(t.amount));
     const c = t.category_id ? byId.get(t.category_id) : undefined;
     const kind = c?.kind ?? t.kind;
     const v = Math.abs(Number(t.amount));
@@ -74,7 +83,15 @@ export async function toCashView(ctx: Ctx, txs: Transaction[], cats: Category[],
       if (its.length && net > 0.005) {
         if (inPeriod) faturas.abertas++;
         const f = v / net;
-        for (const i of its) out.push({ ...t, id: `${t.id}:${i.id}`, category_id: i.category_id, kind: i.kind, amount: Number(i.amount) * f } as Transaction);
+        for (const i of its) {
+          const ci = i.category_id ? byId.get(i.category_id) : undefined;
+          // Compra de outro escopo (ex.: custo PJ no cartão pessoal), reembolsável ou transferência: não é gasto pessoal
+          if (i.scope !== t.scope || ci?.excluded_from_totals || (ci?.kind ?? i.kind) === "transferencia") {
+            if (inPeriod) faturas.fora += Number(i.amount) * f;
+            if (i.scope !== t.scope) continue;
+          }
+          out.push({ ...t, id: `${t.id}:${i.id}`, category_id: i.category_id, kind: i.kind, amount: Number(i.amount) * f } as Transaction);
+        }
       } else {
         if (inPeriod) faturas.semDetalhe++;
         out.push({ ...t, category_id: semDetalhe?.id ?? null, kind: "despesa", amount: v } as Transaction);
@@ -87,5 +104,5 @@ export async function toCashView(ctx: Ctx, txs: Transaction[], cats: Category[],
     }
     out.push(t);
   }
-  return { txs: out, competencia, transfers, faturas };
+  return { txs: out, competencia, transfers, faturas, foraDoExtrato };
 }

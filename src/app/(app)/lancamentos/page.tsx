@@ -3,6 +3,7 @@ import { requireArea } from "@/lib/context";
 import { currentCycle, isValidCycle } from "@/lib/cycle";
 import { categoryIndex, fetchAll, loadAccounts, loadCategories, loadMembers, loadTransactions, type Transaction } from "@/lib/data";
 import { toCashView } from "@/lib/cash-flow";
+import { buildFlow } from "@/lib/flow";
 import { formatBRL } from "@/lib/format";
 import type { Scope } from "@/lib/categories-default";
 import { buildTxViews, toCatLite, toMemberLite } from "@/lib/tx-view";
@@ -34,11 +35,15 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
   // fica na lista só como referência, sem somar de novo. Sem extrato no ciclo, vale a fatura que vence no ciclo.
   const raw = txsAll as T[];
   const hasExtrato = raw.some((t) => t.source === "extrato");
+  // Totais do ciclo pelo mesmo critério da Visão geral, do Orçamento e do Fluxo (também liga pagamentos antecipados à fatura)
+  const scopeCats = allCats.filter((c) => c.scope === scope);
+  const cv = await toCashView(ctx, raw, scopeCats, [cycle]);
+  const fl = buildFlow(cv.txs.filter((t) => t.cycle === cycle), scopeCats);
+  const tot = { renda: fl?.receitas ?? 0, despesas: fl?.despesas ?? 0, invest: fl?.investimentos ?? 0, sobra: fl?.saldo ?? 0 };
   let base: T[] = raw;
   const factor = new Map<string, number>(); // fatura -> valor pago / total das compras (pagamento parcial)
   const openedPay = new Set<string>();
   if (hasExtrato) {
-    await toCashView(ctx, raw, allCats.filter((c) => c.scope === scope), [cycle]); // liga pagamentos antecipados à fatura
     const pays = raw.filter((t) => t.source === "extrato" && isPayment(t) && (t.flow ?? "saida") === "saida" && t.reconciled_batch_id);
     const ids = [...new Set(pays.map((t) => t.reconciled_batch_id!))];
     const items = ids.length ? await fetchAll<T>(() => ctx.supabase.from("transactions").select("*").eq("household_id", ctx.household.id).eq("scope", scope).in("import_batch_id", ids)) : [];
@@ -64,6 +69,7 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
   const cardOpened = hasExtrato ? (txs as T[]).filter((t) => isCard(t) && t.import_batch_id && factor.has(t.import_batch_id)).reduce((a, t) => a + Number(t.amount) * factor.get(t.import_batch_id!)!, 0) : 0;
   const out = cash.filter((t) => flowOf(t) === "saida").reduce((a, t) => a + Math.abs(Number(t.amount)), 0) + cardOpened;
   const inc = cash.filter((t) => flowOf(t) === "entrada").reduce((a, t) => a + Math.abs(Number(t.amount)), 0);
+  const filtrado = !!(sp.categoria || sp.q || sp.origem);
   const cardTotal = hasExtrato ? cardOpened : (txs as T[]).filter(isCard).reduce((a, t) => a + Number(t.amount), 0);
   const qs = (p: Partial<SP>) => `/lancamentos?${new URLSearchParams(Object.entries({ escopo: scope, ciclo: cycle, categoria: sp.categoria, q: sp.q, origem: sp.origem, ...p }).filter(([, v]) => v) as [string, string][]).toString()}`;
   const filterCat = sp.categoria && sp.categoria !== "a-classificar" ? byId.get(sp.categoria) : null;
@@ -94,13 +100,17 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
         </div>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-sm">
           <span className="text-ink/50">{txs.length} itens</span>
-          {sp.origem !== "cartao" && <>
-            <span className="rounded-full px-3 py-1" style={{ background: KPI_BG.receitas }} title="Só o que passou pela conta corrente (extrato)">Entradas <b className="tabular-nums text-gain">{formatBRL(inc)}</b></span>
-            <span className="rounded-full px-3 py-1" style={{ background: KPI_BG.despesas }} title="O que saiu da conta corrente; cada fatura paga entra pelas compras dela">Saídas <b className="tabular-nums">{formatBRL(out)}</b></span>
-            <span className="rounded-full px-3 py-1 text-ink/60" style={{ background: KPI_BG.sobra }}>Saldo <b className={`tabular-nums ${inc - out < 0 ? "text-loss" : "text-ink/75"}`}>{formatBRL(inc - out)}</b></span>
+          {!filtrado ? <>
+            <span className="rounded-full px-3 py-1" style={{ background: KPI_BG.receitas }} title="Receitas do ciclo, sem transferências entre contas próprias (igual à Visão geral e ao Fluxo)">Renda <b className="tabular-nums text-gain">{formatBRL(tot.renda)}</b></span>
+            <span className="rounded-full px-3 py-1" style={{ background: KPI_BG.despesas }} title="Gastos da conta + compras das faturas pagas no ciclo, sem reembolsos, custos PJ e transferências (igual à Visão geral e ao Fluxo)">Despesas <b className="tabular-nums">{formatBRL(tot.despesas)}</b></span>
+            {tot.invest > 0 && <span className="rounded-full px-3 py-1" style={{ background: KPI_BG.investido }}>Investido <b className="tabular-nums">{formatBRL(tot.invest)}</b></span>}
+            <span className="rounded-full px-3 py-1 text-ink/60" style={{ background: KPI_BG.sobra }}>{tot.sobra >= 0 ? "Sobra" : "Déficit"} <b className={`tabular-nums ${tot.sobra < 0 ? "text-loss" : "text-ink/75"}`}>{formatBRL(Math.abs(tot.sobra))}</b></span>
+          </> : sp.origem !== "cartao" && <>
+            <span className="rounded-full px-3 py-1" style={{ background: KPI_BG.receitas }} title="Entradas dos lançamentos filtrados">Entradas <b className="tabular-nums text-gain">{formatBRL(inc)}</b></span>
+            <span className="rounded-full px-3 py-1" style={{ background: KPI_BG.despesas }} title="Saídas dos lançamentos filtrados; cada fatura paga entra pelas compras dela">Saídas <b className="tabular-nums">{formatBRL(out)}</b></span>
           </>}
           {cardTotal !== 0 && (hasExtrato
-            ? <span className="text-ink/45" title="Compras das faturas pagas neste ciclo (já somadas nas saídas)">Faturas pagas <b className="tabular-nums text-ink/60">{formatBRL(cardTotal)}</b>{openedPay.size ? ` · ${openedPay.size} pagamento(s) aberto(s) por compra` : ""}</span>
+            ? <span className="text-ink/45" title="Valor das faturas pagas neste ciclo; na lista, cada uma aparece aberta nas compras dela">Faturas pagas <b className="tabular-nums text-ink/60">{formatBRL(cardTotal)}</b>{openedPay.size ? ` · ${openedPay.size} pagamento(s) aberto(s) por compra` : ""}</span>
             : <span className="text-ink/45" title="Compras no cartão das faturas do ciclo">Cartões <b className="tabular-nums text-ink/60">{formatBRL(cardTotal)}</b></span>)}
         </div>
       </div>
