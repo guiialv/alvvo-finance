@@ -2,7 +2,7 @@ import { requireAdmin } from "@/lib/context";
 import { PageHeader } from "@/components/ui";
 import { pluggyConfigured } from "@/lib/pluggy/client";
 import { refreshConnections, type ConnectionRow, type LinkRow } from "@/lib/pluggy/sync";
-import { adoptBankBill, refreshBank } from "./actions";
+import { adoptBankBill, refreshBank, setAccountScope } from "./actions";
 import { SyncPanel } from "./sync-panel";
 
 export const maxDuration = 300;
@@ -33,8 +33,8 @@ export default async function ConexoesPage() {
       ]);
     }
   }
-  const { data: accs } = await ctx.supabase.from("accounts").select("id, name").eq("household_id", ctx.household.id);
-  const accounts = (accs ?? []) as { id: string; name: string }[];
+  const { data: accs } = await ctx.supabase.from("accounts").select("id, name, scope").eq("household_id", ctx.household.id);
+  const accounts = (accs ?? []) as { id: string; name: string; scope: string }[];
   const C = (conns ?? []) as ConnectionRow[], L = (links ?? []) as LinkRow[];
   const { data: cmp } = await ctx.supabase.from("source_comparisons").select("*").eq("household_id", ctx.household.id).order("ref", { ascending: false }).limit(40);
   type Item = { date: string; description: string; amount: number };
@@ -85,8 +85,22 @@ export default async function ConexoesPage() {
                       </div>
                       {l.last_sync_at && <span className="text-[11px] text-ink/40">sincronizado {when(l.last_sync_at)}</span>}
                     </div>
-                    <div className="mt-1.5 text-xs text-ink/60">
-                      {l.account_id ? <>→ entra em <b className="text-ink/80">{accounts.find((a) => a.id === l.account_id)?.name ?? "conta da plataforma"}</b></> : l.kind === "outro" ? "Tipo de conta ainda não importado" : "Vinculando na próxima sincronização…"}
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-ink/60">
+                      <span className="mr-auto">{l.account_id ? <>→ entra em <b className="text-ink/80">{accounts.find((a) => a.id === l.account_id)?.name ?? "conta da plataforma"}</b></> : l.kind === "outro" ? "Tipo de conta ainda não importado" : "Vinculando na próxima sincronização…"}</span>
+                      {l.account_id && (() => {
+                        const acc = accounts.find((a) => a.id === l.account_id);
+                        const cur = acc?.scope === "pj" ? "pj" : "pessoal";
+                        return (
+                          <span className="flex items-center gap-1 rounded-full bg-ink/[0.05] p-0.5" title="Contas da empresa entram na visão PJ, separadas das finanças pessoais">
+                            {(["pessoal", "pj"] as const).map((sc) => (
+                              <form key={sc} action={setAccountScope}>
+                                <input type="hidden" name="account_id" value={l.account_id!} /><input type="hidden" name="scope" value={sc} />
+                                <button className={`rounded-full px-2.5 py-1 text-[11.5px] font-medium ${cur === sc ? "bg-ink text-[#f6efe2]" : "text-ink/55 hover:text-ink"}`} disabled={cur === sc}>{sc === "pj" ? "Empresa (PJ)" : "Pessoal"}</button>
+                              </form>
+                            ))}
+                          </span>
+                        );
+                      })()}
                     </div>
                   </div>
                 );
@@ -144,7 +158,7 @@ export default async function ConexoesPage() {
 
       <section className="card text-xs leading-relaxed text-ink/55">
         <b className="text-ink/70">Como funciona.</b> A autorização é feita no app do seu banco, pelo Open Finance, e fica no Meu Pluggy (dá para revogar lá a qualquer momento).
-        A plataforma só lê: não movimenta dinheiro. Cartões entram por fatura (a fatura aberta aparece como provisória e é trocada pela fechada);
+        A plataforma só lê: não movimenta dinheiro. Marque como “Empresa (PJ)” as contas e cartões do CNPJ: eles entram na visão PJ, separados das finanças da família. Cartões entram por fatura (a fatura aberta aparece como provisória e é trocada pela fechada);
         contas entram por mês. Se um PDF for enviado para um período que já veio pelo Open Finance, o PDF passa a valer e as duas versões ficam comparadas acima. As categorias seguem as mesmas regras e aprendizados dos PDFs, e o que você reclassificar é mantido nas próximas sincronizações.
       </section>
     </div>

@@ -58,3 +58,23 @@ export async function adoptBankBill(f: FormData) {
   await logAction(ctx, `Fatura ${c.label} substituída pela versão do Open Finance (${n} lançamentos)`);
   for (const p of ["/", "/lancamentos", "/conta", "/faturas", "/orcamento", "/fluxo", "/conexoes"]) revalidatePath(p);
 }
+
+/** Define se a conta/cartão do banco é pessoal ou da empresa. Os lançamentos já importados dela acompanham. */
+export async function setAccountScope(f: FormData) {
+  const ctx = await requireAdmin();
+  const accountId = str(f, "account_id");
+  const scope = str(f, "scope") === "pj" ? "pj" : "pessoal";
+  const hh = ctx.household.id;
+  const { data: acc } = await ctx.supabase.from("accounts").select("id, name, scope").eq("id", accountId).eq("household_id", hh).single();
+  if (!acc || acc.scope === scope) return;
+  await ctx.supabase.from("accounts").update({ scope }).eq("id", accountId).eq("household_id", hh);
+  // Lançamentos desta conta: mudam de escopo; categoria do outro escopo volta para "a classificar"
+  const { data: cats } = await ctx.supabase.from("categories").select("id").eq("household_id", hh).eq("scope", scope);
+  const ok = ((cats ?? []) as { id: string }[]).map((c) => c.id);
+  await ctx.supabase.from("transactions").update({ scope }).eq("household_id", hh).eq("account_id", accountId);
+  let q = ctx.supabase.from("transactions").update({ category_id: null }).eq("household_id", hh).eq("account_id", accountId).not("category_id", "is", null);
+  if (ok.length) q = q.not("category_id", "in", `(${ok.join(",")})`);
+  await q;
+  await logAction(ctx, `Conta ${acc.name} marcada como ${scope === "pj" ? "da empresa (PJ)" : "pessoal"}`);
+  for (const p of ["/", "/lancamentos", "/conta", "/faturas", "/orcamento", "/fluxo", "/pj", "/conexoes"]) revalidatePath(p);
+}

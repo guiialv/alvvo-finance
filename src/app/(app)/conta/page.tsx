@@ -6,12 +6,12 @@ import { buildFlow } from "@/lib/flow";
 import { formatBRL, formatDateBR } from "@/lib/format";
 import { groupColor } from "@/lib/theme";
 import { buildTxViews, toCatLite, toMemberLite } from "@/lib/tx-view";
-import { Bar, Empty, PageHeader, Pill } from "@/components/ui";
+import { Bar, Empty, PageHeader, Pill, ScopeTabs } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { TxTable } from "@/components/tx-table";
 import { deleteBatch } from "../faturas/actions";
 
-type SP = { mes?: string; f?: string; q?: string };
+type SP = { mes?: string; f?: string; q?: string; escopo?: string };
 type Tx = Transaction & { flow?: "entrada" | "saida" | null; reconciled_batch_id?: string | null };
 
 const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
@@ -24,7 +24,7 @@ export default async function ContaCorrentePage({ searchParams }: { searchParams
   const hh = ctx.household.id;
   const [cats, accounts, members, txRes, batchRes] = await Promise.all([
     loadCategories(ctx), loadAccounts(ctx), loadMembers(ctx),
-    fetchAll(() => ctx.supabase.from("transactions").select("*").eq("household_id", hh).eq("source", "extrato")).then((data) => ({ data: (data as Tx[]).sort((a, b) => b.date.localeCompare(a.date)) })),
+    fetchAll(() => ctx.supabase.from("transactions").select("*").eq("household_id", hh).eq("source", "extrato").eq("scope", sp.escopo === "pj" ? "pj" : "pessoal")).then((data) => ({ data: (data as Tx[]).sort((a, b) => b.date.localeCompare(a.date)) })),
     ctx.supabase.from("import_batches").select("id, institution, file_name, created_at, tx_count").eq("household_id", hh).eq("doc_type", "extrato").order("created_at", { ascending: false }),
   ]);
   const all = (txRes.data ?? []) as Tx[];
@@ -32,8 +32,10 @@ export default async function ContaCorrentePage({ searchParams }: { searchParams
   const { byId } = categoryIndex(cats);
   const contas = accounts.filter((a) => a.type === "conta");
 
+  const esc = sp.escopo === "pj" ? "pj" : "pessoal";
   const header = (
     <PageHeader title="Conta corrente" subtitle="Tudo o que entra e sai da conta, lido do extrato do banco. Clique em qualquer lançamento para corrigir a interpretação — a plataforma aprende com as suas correções.">
+      {accounts.some((a) => a.scope === "pj") && <ScopeTabs scope={esc} basePath="/conta" params={{}} />}
       <Link href="/faturas/importar?tipo=extrato" className="btn"><Icon name="plus" /> Importar extrato</Link>
     </PageHeader>
   );
@@ -86,9 +88,9 @@ export default async function ContaCorrentePage({ searchParams }: { searchParams
   }
   const topCats = [...catSum.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 8);
   // Mesma régua da Visão geral, do Fluxo e de Lançamentos, para explicar a diferença em relação ao extrato
-  const pCats = cats.filter((c) => c.scope === "pessoal");
+  const pCats = cats.filter((c) => c.scope === esc);
   const mesCycles = [...new Set(monthTx.map((t) => t.cycle))];
-  const cv = mesCycles.length ? await toCashView(ctx, await loadTransactions(ctx, { scope: "pessoal", cycles: mesCycles }), pCats, mesCycles) : null;
+  const cv = mesCycles.length && esc === "pessoal" ? await toCashView(ctx, await loadTransactions(ctx, { scope: "pessoal", cycles: mesCycles }), pCats, mesCycles) : null;
   const fl = cv ? buildFlow(cv.txs.filter((t) => mesCycles.includes(t.cycle)), pCats) : null;
   const investido = monthTx.filter((t) => kindOf(t) === "investimento").reduce((a, t) => a + (flowOf(t) === "saida" ? abs(t) : -abs(t)), 0);
   const faturasPagas = monthTx.filter((t) => t.category_id && byId.get(t.category_id)?.name === "Pagamento de fatura");
@@ -96,7 +98,7 @@ export default async function ContaCorrentePage({ searchParams }: { searchParams
   const views = await buildTxViews(ctx, items, accounts);
   const link = (p: SP) => {
     const q = new URLSearchParams();
-    Object.entries({ mes, f: sp.f, q: sp.q, ...p }).forEach(([k, v]) => v && v !== "todos" && q.set(k, v));
+    Object.entries({ escopo: esc === "pj" ? "pj" : undefined, mes, f: sp.f, q: sp.q, ...p }).forEach(([k, v]) => v && v !== "todos" && q.set(k, v));
     return `/conta?${q.toString()}`;
   };
 

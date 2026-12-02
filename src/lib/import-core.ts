@@ -426,11 +426,16 @@ export async function commitImport(ctx: Ctx, payload: ConfirmPayload): Promise<{
     batchId = made.id as string;
   }
 
+  // Conta ou cartão da empresa (Open Finance PJ): tudo entra no escopo PJ; categoria pessoal sugerida fica para classificar
+  const accIdForScope = isExtrato ? bankAccountId : cardAccountId;
+  const { data: accRow } = accIdForScope ? await ctx.supabase.from("accounts").select("scope").eq("id", accIdForScope).maybeSingle() : { data: null };
+  const accScope = ((accRow as { scope?: string } | null)?.scope ?? "pessoal") as "pessoal" | "pj";
   const rows = payload.rows.map((r) => {
-    const cat = r.categoryId ? byId.get(r.categoryId) : undefined;
+    const sug = r.categoryId ? byId.get(r.categoryId) : undefined;
+    const cat = accScope === "pj" && sug && sug.scope !== "pj" ? undefined : sug;
     const kind = cat?.kind ?? "despesa";
     return {
-      household_id: hh, scope: cat?.scope ?? "pessoal", date: r.date, cycle: isExtrato && /^\d{4}-\d{2}$/.test(r.cycle ?? "") ? r.cycle : payload.cycle,
+      household_id: hh, scope: accScope === "pj" ? "pj" : cat?.scope ?? "pessoal", date: r.date, cycle: isExtrato && /^\d{4}-\d{2}$/.test(r.cycle ?? "") ? r.cycle : payload.cycle,
       description: r.description, merchant_key: normalizeMerchant(r.description),
       amount: isExtrato && r.flow ? signedAmount(r.amount, r.flow, kind) : r.amount, flow: r.flow ?? null,
       kind, category_id: cat?.id ?? null, notes: r.note ?? null,
