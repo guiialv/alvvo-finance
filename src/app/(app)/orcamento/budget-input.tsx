@@ -2,12 +2,14 @@
 
 import { useState, useTransition } from "react";
 import { saveBudget } from "./actions";
+import { parseValor, useBudgetSet } from "./budget-totals";
 
 export function BudgetInput({ categoryId, cycle, initial }: { categoryId: string; cycle: string; initial: number }) {
   const [value, setValue] = useState(initial ? initial.toLocaleString("pt-BR", { minimumFractionDigits: 2 }) : "");
   const [saved, setSaved] = useState(initial ? value : "");
   const [pending, start] = useTransition();
   const [err, setErr] = useState(false);
+  const setTotal = useBudgetSet();
 
   const commit = () => {
     if (value === saved) return;
@@ -24,7 +26,7 @@ export function BudgetInput({ categoryId, cycle, initial }: { categoryId: string
       value={value}
       placeholder="—"
       inputMode="decimal"
-      onChange={(e) => setValue(e.target.value)}
+      onChange={(e) => { setValue(e.target.value); setTotal?.(categoryId, parseValor(e.target.value)); }}
       onBlur={commit}
       onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
       aria-label="Valor orçado"

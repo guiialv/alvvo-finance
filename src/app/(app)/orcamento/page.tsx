@@ -8,6 +8,7 @@ import { formatBRL, formatPct } from "@/lib/format";
 import type { Kind, Scope } from "@/lib/categories-default";
 import { KPI_BG, Bar, CycleNav, PageHeader, ScopeTabs } from "@/components/ui";
 import { BudgetInput } from "./budget-input";
+import { BudgetTotals, PlanoBarra, PlanoResumo, type PlanCat } from "./budget-totals";
 import { fillBudget } from "./actions";
 import { toCashView } from "@/lib/cash-flow";
 
@@ -89,6 +90,13 @@ export default async function OrcamentoPage({ searchParams }: { searchParams: Pr
   const plan = { receita: 0, investimento: 0, despesa: 0, transferencia: 0 } as Record<Kind, number>;
   for (const c of cats) if (!c.excluded_from_totals) plan[c.kind] += planned.get(c.id) ?? 0;
   const saldoPrev = plan.receita - plan.investimento - plan.despesa;
+  const planInit: Record<string, PlanCat> = {};
+  for (const c of cats) {
+    if (c.excluded_from_totals || c.kind === "transferencia") continue;
+    if (!c.active && !planned.get(c.id)) continue;
+    const g = groups.find((x) => x.name === c.grp);
+    planInit[c.id] = { kind: c.kind as PlanCat["kind"], grp: c.grp, color: g ? colorOf(g) : "#8a7f70", v: planned.get(c.id) ?? 0 };
+  }
 
   const byKind = KIND_ORDER.map((k) => ({
     k,
@@ -113,6 +121,7 @@ export default async function OrcamentoPage({ searchParams }: { searchParams: Pr
         {editBtn}
       </PageHeader>
 
+      <BudgetTotals initial={planInit}>
       <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Kpi k="receita" label="Receitas" />
         <Kpi k="investimento" label="Investimentos" />
@@ -131,6 +140,7 @@ export default async function OrcamentoPage({ searchParams }: { searchParams: Pr
           <button name="mode" value="media" className="btn-ghost">Média dos últimos 3</button>
         </form>
       )}
+      <PlanoResumo ciclo={cycleLabel(cycle)} />
 
       <div className="space-y-8">
         {byKind.map(({ k, groups: kg }) => (
@@ -185,6 +195,8 @@ export default async function OrcamentoPage({ searchParams }: { searchParams: Pr
         ))}
         {!byKind.length && <p className="rounded-xl border border-dashed border-ink/15 px-4 py-8 text-center text-sm text-ink/45">Nenhuma categoria ainda. {canEdit && <Link className="text-brand hover:underline" href={`/orcamento?escopo=${scope}&editar=1`}>Criar grupos e categorias</Link>}</p>}
       </div>
+      {byKind.length > 0 && <PlanoBarra />}
+      </BudgetTotals>
     </div>
   );
 }
