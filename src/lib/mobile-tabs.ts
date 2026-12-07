@@ -3,7 +3,7 @@ export const TAB_MAX = 4;
 export const TAB_DEFAULT = ["/", "/lancamentos", "/investimentos", "/mercado"];
 /** Áreas que podem ir para a barra (as de configuração ficam no Mais). */
 export const TAB_OPTIONS: [string, string, string][] = [
-  ["/", "Início", "home"], ["/lancamentos", "Lançamentos", "list"], ["/orcamento", "Orçamento", "pie"], ["/agenda", "Agenda", "calendar"],
+  ["/", "Início", "home"], ["/lancamentos", "Lançamentos", "list"], ["/gastos", "Análise de gastos", "sliders"], ["/orcamento", "Orçamento", "pie"], ["/agenda", "Agenda", "calendar"],
   ["/fluxo", "Fluxo", "flow"], ["/insights", "Insights", "spark"], ["/conta", "Conta", "bank"], ["/faturas", "Faturas", "card"],
   ["/parcelamentos", "Parcelas", "layers"], ["/pj", "PJ", "building"], ["/investimentos", "Investimentos", "trend"], ["/objetivos", "Objetivos", "target"],
   ["/simulacoes", "Simular", "sliders"], ["/noticias", "Notícias", "news"], ["/mercado", "Mercado", "globe2"], ["/analise", "Análise", "candle"],

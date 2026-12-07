@@ -33,7 +33,36 @@ export function TxTable({ rows, cats, members, cycleStartDay, showAccount = true
 
   return (
     <>
-      <table className="table min-w-[720px]">
+      {/* Celular: lista em uma coluna, sem rolagem lateral. Toque para ver e classificar. */}
+      <ul className="divide-y divide-ink/[0.06] md:hidden">
+        {rows.map((t) => {
+          const c = t.category_id ? byId.get(t.category_id) : undefined;
+          const income = (c?.kind ?? t.kind) === "receita";
+          const m = t.member_user_id ? mem.get(t.member_user_id) : undefined;
+          const semCat = !c || c.grp === "A classificar";
+          return (
+            <li key={t.id}>
+              <button type="button" onClick={() => setOpen(t.id)} className="flex w-full items-start gap-3 px-4 py-3 text-left active:bg-brand/[0.04]">
+                <span className="mt-0.5 w-9 shrink-0 text-[11px] leading-tight text-ink/45">{formatDateBR(t.date).slice(0, 5)}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-start justify-between gap-2">
+                    <span className="line-clamp-2 text-[14px] font-medium leading-snug [overflow-wrap:anywhere]">{t.description}</span>
+                    <span className={`shrink-0 text-[14px] font-semibold tabular-nums ${income || t.amount < 0 ? "text-gain" : ""}`}>{income ? "+" : ""}{formatBRL(t.amount)}</span>
+                  </span>
+                  <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                    {semCat ? <span className="rounded-full bg-orange-50 px-2 py-0.5 text-[11px] font-medium text-orange-800 ring-1 ring-orange-200">Classificar</span> : <Pill cat={c} />}
+                    {t.installment_total && <span className="chip">{t.installment_no}/{t.installment_total}</span>}
+                    {showAccount && t.account_name && <span className="chip max-w-[140px] truncate">{t.account_name}</span>}
+                    {t.notes && <span className="chip max-w-[140px] truncate">📝 {t.notes}</span>}
+                    {m && <span className="ml-auto"><Avatar name={m.display_name} index={m.index} /></span>}
+                  </span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="hidden md:block"><table className="table min-w-[720px]">
         <thead><tr><th>Data</th><th>Descrição</th><th>Perfil / categoria</th><th>Quem</th><th className="num">Valor</th></tr></thead>
         <tbody>
           {rows.map((t) => {
@@ -64,7 +93,7 @@ export function TxTable({ rows, cats, members, cycleStartDay, showAccount = true
             );
           })}
         </tbody>
-      </table>
+      </table></div>
       {tx && <TxDrawer key={tx.id} tx={tx} cats={cats} byId={byId} members={members} cycleStartDay={cycleStartDay} onClose={() => setOpen(null)} />}
     </>
   );

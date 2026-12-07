@@ -134,11 +134,12 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const evoNow = evo.filter((p) => !p.projected).pop()?.saldo ?? 0;
 
   // ---------- Cartões, cofrinhos e investimentos ----------
-  const cards: { id: string; name: string; institution: string | null; last4: string | null; closing_day: number | null; due_day: number | null; fat: number; next: number; closing: number | null; due: number | null }[] = ((accRes.data ?? []) as { id: string; name: string; institution: string | null; last4: string | null; closing_day: number | null; due_day: number | null }[]).map((a) => {
+  const cards: { id: string; name: string; institution: string | null; last4: string | null; closing_day: number | null; due_day: number | null; fat: number; next: number; closing: number | null; due: number | null; href: string }[] = ((accRes.data ?? []) as { id: string; name: string; institution: string | null; last4: string | null; closing_day: number | null; due_day: number | null }[]).map((a) => {
     const item = agenda.items.find((i) => i.type === "cartao" && i.card_last4 && i.card_last4 === a.last4);
     const fat = txs.filter((t) => t.account_id === a.id && t.cycle === cycle).reduce((x, t) => x + Number(t.amount), 0);
     const next = txs.filter((t) => t.account_id === a.id && t.cycle === shiftCycle(cycle, 1)).reduce((x, t) => x + Number(t.amount), 0);
-    return { ...a, fat, next, closing: item?.closing_day ?? a.closing_day, due: item?.due_day ?? a.due_day };
+    const bt = txs.find((t) => t.account_id === a.id && t.cycle === cycle && t.import_batch_id) ?? txs.find((t) => t.account_id === a.id && t.import_batch_id);
+    return { ...a, fat, next, closing: item?.closing_day ?? a.closing_day, due: item?.due_day ?? a.due_day, href: bt ? `/faturas/${bt.import_batch_id}` : "/faturas" };
   }).filter((c) => c.fat || c.next).sort((a, b) => b.fat - a.fat);
   // Sem cartões cadastrados: monta os cartões a partir das faturas importadas (vencimento neste ciclo e no próximo)
   if (!cards.length) {
@@ -148,7 +149,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       const key = `${b.institution}|${brand ?? ""}|${last4 ?? ""}`;
       const total = txs.filter((t) => t.import_batch_id === b.id).reduce((x, t) => x + Number(t.amount), 0);
       const isThis = b.due_date <= range.end;
-      const cur = byCard.get(key) ?? { id: key, name: [b.institution, brand ? brand[0] + brand.slice(1).toLowerCase() : null].filter(Boolean).join(" "), institution: b.institution, last4, closing_day: null, due_day: Number(b.due_date.slice(8, 10)), fat: 0, next: 0, closing: null, due: Number(b.due_date.slice(8, 10)) };
+      const cur = byCard.get(key) ?? { id: key, name: [b.institution, brand ? brand[0] + brand.slice(1).toLowerCase() : null].filter(Boolean).join(" "), institution: b.institution, last4, closing_day: null, due_day: Number(b.due_date.slice(8, 10)), fat: 0, next: 0, closing: null, due: Number(b.due_date.slice(8, 10)), href: `/faturas/${b.id}` };
       if (isThis) cur.fat += total; else cur.next += total;
       byCard.set(key, cur);
     }
@@ -301,13 +302,14 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             <section className="card">
               <div className="mb-3 flex items-baseline justify-between"><div><h2>Seus cartões</h2><p className="text-xs text-ink/45">Fatura deste ciclo e a próxima</p></div><Link href="/faturas" className="text-sm text-brand hover:underline">Faturas →</Link></div>
               <div className="space-y-3">{cards.slice(0, 4).map((c) => (
-                <div key={c.id} className="rounded-2xl bg-gradient-to-br from-[#2a241e] to-[#15120f] p-3.5 text-[#f4f1ea]">
+                <Link key={c.id} href={c.href} className="block rounded-2xl bg-gradient-to-br from-[#2a241e] to-[#15120f] p-3.5 text-[#f4f1ea] transition hover:brightness-110 active:scale-[0.99]">
                   <div className="flex items-center justify-between text-xs"><span className="font-medium">{c.name}</span><span className="tracking-[0.2em] text-[#f4f1ea]/50">•••• {c.last4 ?? ""}</span></div>
                   <div className="mt-2 flex items-end justify-between"><div><div className="text-[10px] uppercase tracking-[0.16em] text-gold/80">Fatura do ciclo</div><div className="display text-[22px] text-[#f6efe2]">{formatBRL(c.fat)}</div></div>
                     {c.next > 0 && <div className="text-right text-[11px] text-[#f4f1ea]/55">próxima<div className="tabular-nums text-[#f4f1ea]/80">{formatBRL(c.next)}</div></div>}</div>
                   <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-gold" style={{ width: `${((c.fat + c.next) / maxFat) * 100}%` }} /></div>
                   {(c.closing || c.due) && <div className="mt-1.5 flex justify-between text-[10.5px] text-[#f4f1ea]/45">{c.closing ? <span>Fecha dia {c.closing}</span> : <span />}{c.due ? <span>Vence dia {c.due}</span> : null}</div>}
-                </div>))}</div>
+                  <div className="mt-1.5 text-right text-[10.5px] font-medium text-gold/80">Ver fatura e gastos →</div>
+                </Link>))}</div>
             </section>)}
           {seeGoals && (
             <section className="card">

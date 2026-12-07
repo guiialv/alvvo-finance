@@ -85,6 +85,7 @@ export default async function FaturaDetailPage({ params, searchParams }: { param
       <Link href="/faturas" className="mb-4 inline-flex items-center gap-1 text-sm text-ink/55 hover:text-ink"><Icon name="left" /> Faturas</Link>
       <PageHeader title={`Fatura ${batch.institution ?? ""}${batch.due_date ? ` · venc. ${formatDateBR(batch.due_date)}` : ""}`}
         subtitle={<>{cycle && <>Ciclo {cycleLong(cycle).toLowerCase()} · </>}importada em {formatDateBR(String(batch.created_at).slice(0, 10))} · {all.length} itens. Clique em qualquer item para ver como foi lançado e mudar o perfil do gasto.</>}>
+        {all.length > 0 && batchAcc && <Link className="btn" href={`/gastos?periodo=personalizado&de=${all.map((t) => t.date).sort()[0]}&ate=${all.map((t) => t.date).sort().pop()}&origem=cartao&conta=${batchAcc.id}`}>Analisar e gerar PDF</Link>}
         <form action={deleteBatch}><input type="hidden" name="id" value={batch.id} /><button className="btn-ghost text-loss">Desfazer importação</button></form>
       </PageHeader>
 

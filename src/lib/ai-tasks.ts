@@ -87,3 +87,24 @@ export async function aiCycleSummary(apiKey: string, facts: string): Promise<str
     maxTokens: 800, model: process.env.AI_MODEL_FAST ?? "claude-haiku-5-5",
   });
 }
+
+/** Recomendações sobre os gastos de um período: pontos de atenção, o que revisar e como controlar melhor. */
+export async function aiRecomendarGastos(apiKey: string, fatos: string): Promise<import("@/lib/gastos").Recomendacoes> {
+  const txt = await askClaude(apiKey, {
+    system: "Você é um consultor de finanças pessoais e familiares no Brasil. Escreva em português do Brasil, em linguagem formal e respeitosa, objetiva e prática. Baseie-se apenas nos números fornecidos; não invente valores. Não recomende produtos financeiros específicos nem instituições.",
+    content: [{ type: "text", text: `Analise os gastos abaixo e devolva SOMENTE um JSON no formato:
+{"resumo": "3 a 4 frases sobre o período",
+ "atencao": [{"titulo": "...", "detalhe": "..."}],
+ "revisar": [{"titulo": "...", "detalhe": "...", "economia": "estimativa em R$ por ano, se fizer sentido"}],
+ "dicas": [{"titulo": "...", "detalhe": "..."}]}
+- "atencao": de 3 a 5 setores ou estabelecimentos que merecem atenção (crescimento, frequência alta, peso no total, acima do orçado), citando os valores.
+- "revisar": de 3 a 6 recorrências, assinaturas ou hábitos que podem ser revistos, renegociados ou cancelados, com estimativa de economia anual quando possível.
+- "dicas": de 3 a 5 formas práticas de controlar melhor esses gastos específicos (limites por categoria, alertas, metas semanais, troca de hábito, alternativas mais baratas, negociação), ligadas aos dados.
+- Itens marcados como "fora do total" são reembolsáveis: mencione apenas se houver valor alto pendente de reembolso.
+
+${fatos}` }],
+    maxTokens: 2500,
+  });
+  const j = parseJson<import("@/lib/gastos").Recomendacoes>(txt);
+  return { resumo: String(j.resumo ?? ""), atencao: (j.atencao ?? []).slice(0, 6), revisar: (j.revisar ?? []).slice(0, 8), dicas: (j.dicas ?? []).slice(0, 6) };
+}

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requireArea } from "@/lib/context";
-import { currentCycle, isValidCycle } from "@/lib/cycle";
+import { currentCycle, cycleRange, isValidCycle } from "@/lib/cycle";
 import { categoryIndex, fetchAll, loadAccounts, loadCategories, loadMembers, loadTransactions, type Transaction } from "@/lib/data";
 import { toCashView } from "@/lib/cash-flow";
 import { buildFlow } from "@/lib/flow";
@@ -12,7 +12,7 @@ import { Icon } from "@/components/icons";
 import { TxTable } from "@/components/tx-table";
 import { createTransaction } from "./actions";
 
-type SP = { ciclo?: string; escopo?: string; categoria?: string; q?: string; novo?: string; origem?: string };
+type SP = { ciclo?: string; escopo?: string; categoria?: string; grupo?: string; q?: string; novo?: string; origem?: string };
 
 export default async function LancamentosPage({ searchParams }: { searchParams: Promise<SP> }) {
   const ctx = await requireArea("lancamentos");
@@ -58,6 +58,7 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
   let txs = base;
   if (sp.categoria === "a-classificar") txs = txs.filter((t) => !t.category_id || byId.get(t.category_id)?.grp === "A classificar");
   else if (sp.categoria) txs = txs.filter((t) => t.category_id === sp.categoria);
+  if (sp.grupo) txs = txs.filter((t) => (t.category_id ? byId.get(t.category_id)?.grp : "A classificar") === sp.grupo);
   if (sp.q) { const q = sp.q.toLowerCase(); txs = txs.filter((t) => t.description.toLowerCase().includes(q)); }
 
   // Entradas x saídas = o que passou pela conta. Fatura paga e aberta: entram as compras (× parcela paga), não o pagamento.
@@ -69,9 +70,9 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
   const cardOpened = hasExtrato ? (txs as T[]).filter((t) => isCard(t) && t.import_batch_id && factor.has(t.import_batch_id)).reduce((a, t) => a + Number(t.amount) * factor.get(t.import_batch_id!)!, 0) : 0;
   const out = cash.filter((t) => flowOf(t) === "saida").reduce((a, t) => a + Math.abs(Number(t.amount)), 0) + cardOpened;
   const inc = cash.filter((t) => flowOf(t) === "entrada").reduce((a, t) => a + Math.abs(Number(t.amount)), 0);
-  const filtrado = !!(sp.categoria || sp.q || sp.origem);
+  const filtrado = !!(sp.categoria || sp.grupo || sp.q || sp.origem);
   const cardTotal = hasExtrato ? cardOpened : (txs as T[]).filter(isCard).reduce((a, t) => a + Number(t.amount), 0);
-  const qs = (p: Partial<SP>) => `/lancamentos?${new URLSearchParams(Object.entries({ escopo: scope, ciclo: cycle, categoria: sp.categoria, q: sp.q, origem: sp.origem, ...p }).filter(([, v]) => v) as [string, string][]).toString()}`;
+  const qs = (p: Partial<SP>) => `/lancamentos?${new URLSearchParams(Object.entries({ escopo: scope, ciclo: cycle, categoria: sp.categoria, grupo: sp.grupo, q: sp.q, origem: sp.origem, ...p }).filter(([, v]) => v) as [string, string][]).toString()}`;
   const filterCat = sp.categoria && sp.categoria !== "a-classificar" ? byId.get(sp.categoria) : null;
   const rows = await buildTxViews(ctx, txs, accounts);
   const groups = [...new Set(allCats.filter((c) => c.active).map((c) => `${c.scope === "pj" ? "PJ · " : ""}${c.grp}`))];
@@ -84,15 +85,28 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
       </PageHeader>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <form action="/lancamentos" className="relative">
+        <form action="/lancamentos" className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <input type="hidden" name="escopo" value={scope} /><input type="hidden" name="ciclo" value={cycle} />
-          {sp.categoria && <input type="hidden" name="categoria" value={sp.categoria} />}
-          <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink/35"><Icon name="search" /></span>
-          <input className="input w-72 pl-9" name="q" defaultValue={sp.q} placeholder="Buscar estabelecimento…" />
+          {sp.origem && <input type="hidden" name="origem" value={sp.origem} />}
+          <span className="relative w-full sm:w-64">
+            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink/35"><Icon name="search" /></span>
+            <input className="input w-full pl-9" name="q" defaultValue={sp.q} placeholder="Buscar estabelecimento…" />
+          </span>
+          <select className="input !w-auto flex-1 sm:flex-none" name="grupo" defaultValue={sp.grupo ?? ""} aria-label="Setor">
+            <option value="">Todos os setores</option>
+            {[...new Set(scopeCats.filter((c) => c.active).map((c) => c.grp))].map((g) => <option key={g} value={g}>{g}</option>)}
+          </select>
+          <select className="input !w-auto flex-1 sm:flex-none" name="categoria" defaultValue={sp.categoria ?? ""} aria-label="Categoria">
+            <option value="">Todas as categorias</option>
+            <option value="a-classificar">A classificar</option>
+            {[...new Set(scopeCats.filter((c) => c.active).map((c) => c.grp))].map((g) => <optgroup key={g} label={g}>{scopeCats.filter((c) => c.active && c.grp === g).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</optgroup>)}
+          </select>
+          <button className="btn-ghost">Filtrar</button>
         </form>
         <Link className={`btn-ghost ${sp.categoria === "a-classificar" ? "!border-orange-300 !bg-orange-50 !text-orange-800" : ""}`} href={`/lancamentos?escopo=${scope}&ciclo=${cycle}&categoria=a-classificar`}>Só a classificar</Link>
         {filterCat ? <span className="inline-flex items-center gap-1"><Pill cat={filterCat} /><Link className="text-ink/40 hover:text-ink" href={`/lancamentos?escopo=${scope}&ciclo=${cycle}`}><Icon name="x" /></Link></span>
-          : (sp.q || sp.categoria) && <Link className="btn-ghost" href={`/lancamentos?escopo=${scope}&ciclo=${cycle}`}>Limpar filtros</Link>}
+          : (sp.q || sp.categoria || sp.grupo) && <Link className="btn-ghost" href={`/lancamentos?escopo=${scope}&ciclo=${cycle}`}>Limpar filtros</Link>}
+        <Link className="btn-ghost" href={`/gastos?periodo=personalizado&de=${cycleRange(cycle, startDay).start}&ate=${cycleRange(cycle, startDay).end}${scope === "pj" ? "&escopo=pj" : ""}${sp.grupo ? `&grupo=${encodeURIComponent(sp.grupo)}` : ""}${sp.categoria && sp.categoria !== "a-classificar" ? `&cat=${sp.categoria}` : ""}`}>Análise e relatório PDF →</Link>
         <div className="flex gap-1 rounded-full bg-ink/[0.05] p-1 text-[12.5px]">
           {([["", "Tudo"], ["conta", "Conta corrente"], ["cartao", "Cartões"]] as const).map(([k, l]) => (
             <Link key={k || "tudo"} href={qs({ origem: k || undefined })} className={`rounded-full px-3 py-1 ${(sp.origem ?? "") === k ? "bg-ink text-[#f6efe2]" : "text-ink/60 hover:text-ink"}`}>{l}</Link>
