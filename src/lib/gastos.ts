@@ -118,12 +118,38 @@ export async function analisarGastos(ctx: Ctx, f: Filtro, cats: Category[], acco
   const prevAte = shiftDays(f.de, -1), prevDe = shiftDays(f.de, -dias);
   // Recorrências: olha pelo menos 6 meses para trás
   const recDe = [f.de, shiftDays(f.ate, -183)].sort()[0];
-  // Critério caixa: carrega os ciclos do período e abre cada fatura paga nas compras dela (mesma régua de Lançamentos)
+  // Critério caixa: cada fatura entra inteira (valor cheio de cada compra) no mês em que foi paga;
+  // se foi paga em partes, no mês em que a maior parte foi paga. Conta corrente pelo mês do lançamento.
   const porCaixa = async (de: string, ate: string) => {
     const cycles = monthsBetween(de, ate);
-    const raw = await loadTransactions(ctx, { scope: f.escopo, cycles });
-    const cv = await toCashView(ctx, raw, cats, cycles, { detalhe: true });
-    return cv.txs.filter((t) => cycles.includes(t.cycle));
+    const wide = monthsBetween(shiftMonths(de, -2), shiftMonths(ate, 2));
+    const raw = await loadTransactions(ctx, { scope: f.escopo, cycles: wide });
+    await toCashView(ctx, raw, cats, wide); // liga pagamentos antecipados à fatura correspondente
+    const isPay = (t: Transaction) => (t.category_id ? byId.get(t.category_id)?.name === "Pagamento de fatura" : false);
+    const pagos = new Map<string, Map<string, number>>();
+    for (const t of raw as (Transaction & { reconciled_batch_id?: string | null })[]) {
+      if (t.source !== "extrato" || !isPay(t) || !t.reconciled_batch_id) continue;
+      const m = pagos.get(t.reconciled_batch_id) ?? new Map<string, number>();
+      m.set(t.cycle, (m.get(t.cycle) ?? 0) + Math.abs(Number(t.amount)));
+      pagos.set(t.reconciled_batch_id, m);
+    }
+    const mesDaFatura = new Map<string, string>();
+    for (const [b, m] of pagos) mesDaFatura.set(b, [...m.entries()].sort((x, y) => y[1] - x[1])[0][0]);
+    const faturasNoPeriodo = [...mesDaFatura.entries()].filter(([, c]) => cycles.includes(c)).map(([b]) => b);
+    const cashCycles = new Set(raw.filter((t) => t.source === "extrato").map((t) => t.cycle));
+    const out: Transaction[] = [];
+    for (const t of raw) {
+      if (!cycles.includes(t.cycle)) continue;
+      const cartao = t.source === "fatura" || (t.account_id ? cardIds.has(t.account_id) : false);
+      if (cartao) { if (!cashCycles.has(t.cycle) && !(t.import_batch_id && mesDaFatura.has(t.import_batch_id))) out.push(t); continue; } // mês sem extrato: pela fatura do mês
+      out.push(t);
+    }
+    for (let k = 0; k < faturasNoPeriodo.length; k += 100) {
+      const ids = faturasNoPeriodo.slice(k, k + 100);
+      const { data } = await ctx.supabase.from("transactions").select("*").eq("household_id", ctx.household.id).eq("scope", f.escopo).in("import_batch_id", ids);
+      for (const i of (data ?? []) as Transaction[]) out.push({ ...i, cycle: mesDaFatura.get(i.import_batch_id!)! });
+    }
+    return out;
   };
   const load = (de: string, ate: string) => (f.criterio === "caixa" ? porCaixa(de, ate) : loadByDate(ctx, { ...f, de, ate }));
   const prevMeses = monthsBetween(f.de, f.ate).length;

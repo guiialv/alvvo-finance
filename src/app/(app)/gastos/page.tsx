@@ -40,7 +40,7 @@ export default async function GastosPage({ searchParams }: { searchParams: Promi
 
   return (
     <div>
-      <PageHeader title="Análise de gastos" subtitle={f.criterio === "caixa" ? "Escolha o período e os setores que quer avaliar. Os meses seguem o mesmo critério de Lançamentos, do Fluxo e da Visão geral: cada fatura conta no mês em que foi paga, aberta nas compras dela." : "Escolha o período e os setores que quer avaliar. Os meses seguem a data de cada compra, independentemente de quando a fatura foi paga."}>
+      <PageHeader title="Análise de gastos" subtitle={f.criterio === "caixa" ? "Escolha o período e os setores que quer avaliar. Os meses seguem o mesmo critério de Lançamentos: cada fatura entra no mês em que foi paga, com o valor de cada compra (fatura paga em partes entra no mês em que a maior parte foi paga)." : "Escolha o período e os setores que quer avaliar. Os meses seguem a data de cada compra, independentemente de quando a fatura foi paga."}>
         <ScopeTabs scope={f.escopo} basePath="/gastos" params={{ periodo: f.preset, de: f.preset === "personalizado" ? f.de : undefined, ate: f.preset === "personalizado" ? f.ate : undefined }} />
         <PdfButton href={`/gastos/pdf?${qs}`} />
       </PageHeader>
