@@ -22,7 +22,7 @@ export interface CashView {
  * pago — assim o fluxo mostra em que grupos/categorias o dinheiro do mês realmente foi gasto.
  */
 /** `cycles` = ciclos do período exibido (para os totais de transferências/faturas); os demais ciclos carregados seguem o mesmo critério. */
-export async function toCashView(ctx: Ctx, txs: Transaction[], cats: Category[], cycles: string[]): Promise<CashView> {
+export async function toCashView(ctx: Ctx, txs: Transaction[], cats: Category[], cycles: string[], opts: { detalhe?: boolean } = {}): Promise<CashView> {
   const byId = new Map(cats.map((c) => [c.id, c]));
   const all = txs as Tx[];
   const cashCycles = new Set(all.filter((t) => t.source === "extrato").map((t) => t.cycle));
@@ -53,7 +53,7 @@ export async function toCashView(ctx: Ctx, txs: Transaction[], cats: Category[],
   }
   const batchIds = [...new Set(payments.map((p) => p.reconciled_batch_id).filter((x): x is string => !!x))];
   const items = batchIds.length
-    ? await fetchAll<Tx>(() => ctx.supabase.from("transactions").select("id, category_id, kind, amount, import_batch_id, scope").eq("household_id", ctx.household.id).in("import_batch_id", batchIds))
+    ? await fetchAll<Tx>(() => ctx.supabase.from("transactions").select(opts.detalhe ? "*" : "id, category_id, kind, amount, import_batch_id, scope").eq("household_id", ctx.household.id).in("import_batch_id", batchIds))
     : [];
   const byBatch = new Map<string, Tx[]>();
   for (const it of items) byBatch.set(it.import_batch_id!, [...(byBatch.get(it.import_batch_id!) ?? []), it]);
@@ -90,7 +90,10 @@ export async function toCashView(ctx: Ctx, txs: Transaction[], cats: Category[],
             if (inPeriod) faturas.fora += Number(i.amount) * f;
             if (i.scope !== t.scope) continue;
           }
-          out.push({ ...t, id: `${t.id}:${i.id}`, category_id: i.category_id, kind: i.kind, amount: Number(i.amount) * f } as Transaction);
+          out.push(opts.detalhe
+            // Análise: mantém descrição, cartão e data da compra; o mês é o do pagamento da fatura
+            ? ({ ...(i as unknown as Transaction), id: `${t.id}:${i.id}`, cycle: t.cycle, amount: Number(i.amount) * f, original_amount: Number(i.amount) } as Transaction)
+            : ({ ...t, id: `${t.id}:${i.id}`, category_id: i.category_id, kind: i.kind, amount: Number(i.amount) * f } as Transaction));
         }
       } else {
         if (inPeriod) faturas.semDetalhe++;

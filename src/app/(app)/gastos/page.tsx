@@ -9,6 +9,7 @@ import { buildTxViews, toCatLite, toMemberLite } from "@/lib/tx-view";
 import { Bar, Empty, Kpi, PageHeader, ScopeTabs } from "@/components/ui";
 import { TxTable } from "@/components/tx-table";
 import { IaButton } from "./ia-button";
+import { PdfButton } from "./pdf-button";
 
 export const maxDuration = 60;
 
@@ -32,16 +33,16 @@ export default async function GastosPage({ searchParams }: { searchParams: Promi
   const maxM = Math.max(1, ...a.porMes.map((m) => m.total));
   const grupos = [...new Set(cats.filter((c) => c.active && c.kind === f.tipo).map((c) => c.grp))];
   const mostrarItens = Number(Array.isArray(sp.itens) ? sp.itens[0] : sp.itens) || 60;
-  const views = await buildTxViews(ctx, a.txs.slice(0, mostrarItens), accounts);
+  const views = await buildTxViews(ctx, a.lista.slice(0, mostrarItens), accounts);
   const link = (p: Partial<typeof f>) => `/gastos?${filtroQS({ ...f, ...p })}`;
   const chip = (on: boolean) => `rounded-full px-3 py-1.5 text-xs font-medium ${on ? "bg-ink text-[#f6efe2]" : "bg-white text-ink/60 ring-1 ring-ink/10 hover:text-ink"}`;
   const tipoLabel = f.tipo === "despesa" ? "Gastos" : f.tipo === "receita" ? "Receitas" : "Investimentos";
 
   return (
     <div>
-      <PageHeader title="Análise de gastos" subtitle="Escolha o período e os setores que quer avaliar. Os valores seguem a data de cada compra ou lançamento; faturas aparecem abertas nas compras, e pagamentos de fatura e transferências ficam de fora.">
+      <PageHeader title="Análise de gastos" subtitle={f.criterio === "caixa" ? "Escolha o período e os setores que quer avaliar. Os meses seguem o mesmo critério de Lançamentos, do Fluxo e da Visão geral: cada fatura conta no mês em que foi paga, aberta nas compras dela." : "Escolha o período e os setores que quer avaliar. Os meses seguem a data de cada compra, independentemente de quando a fatura foi paga."}>
         <ScopeTabs scope={f.escopo} basePath="/gastos" params={{ periodo: f.preset, de: f.preset === "personalizado" ? f.de : undefined, ate: f.preset === "personalizado" ? f.ate : undefined }} />
-        <a href={`/gastos/pdf?${qs}`} className="btn">Baixar relatório em PDF</a>
+        <PdfButton href={`/gastos/pdf?${qs}`} />
       </PageHeader>
 
       {/* Filtros */}
@@ -49,11 +50,13 @@ export default async function GastosPage({ searchParams }: { searchParams: Promi
         <div className="flex flex-wrap gap-2">
           {PRESETS.filter(([p]) => p !== "personalizado").map(([p, l]) => <Link key={p} href={link({ preset: p })} className={chip(f.preset === p)}>{l}</Link>)}
         </div>
-        <form action="/gastos" className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+        <form action="/gastos" className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <input type="hidden" name="periodo" value="personalizado" />
           {f.escopo === "pj" && <input type="hidden" name="escopo" value="pj" />}
           <div><label className="label">De</label><input className="input" type="date" name="de" defaultValue={f.de} /></div>
           <div><label className="label">Até</label><input className="input" type="date" name="ate" defaultValue={f.ate} /></div>
+          <div><label className="label">Critério dos meses</label>
+            <select className="input" name="criterio" defaultValue={f.criterio}><option value="caixa">Mês do pagamento (igual a Lançamentos)</option><option value="compra">Data da compra</option></select></div>
           <div><label className="label">Tipo</label>
             <select className="input" name="tipo" defaultValue={f.tipo}><option value="despesa">Gastos</option><option value="receita">Receitas</option><option value="investimento">Investimentos</option></select></div>
           <div><label className="label">Origem</label>
@@ -79,7 +82,7 @@ export default async function GastosPage({ searchParams }: { searchParams: Promi
             </div>
             <p className="mt-1 text-xs text-ink/45">Marque um setor inteiro ou só algumas categorias. Sem nada marcado, entram todos.</p>
           </details>
-          <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-6">
+          <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4">
             <button className="btn">Aplicar filtros</button>
             <Link href={`/gastos${f.escopo === "pj" ? "?escopo=pj" : ""}`} className="btn-ghost">Limpar</Link>
             <span className="ml-auto text-xs text-ink/45">{f.label}</span>
@@ -134,10 +137,10 @@ export default async function GastosPage({ searchParams }: { searchParams: Promi
             <section className="card p-0">
               <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-ink/5 px-5 py-3">
                 <div><h2>Lançamentos do filtro</h2><p className="text-xs text-ink/50">Toque em um item para ver os detalhes ou mudar a categoria.</p></div>
-                <span className="text-xs text-ink/45">{Math.min(mostrarItens, a.txs.length)} de {a.txs.length}</span>
+                <span className="text-xs text-ink/45">{Math.min(mostrarItens, a.lista.length)} de {a.lista.length}</span>
               </div>
               <div className="md:overflow-x-auto"><TxTable rows={views} cats={toCatLite(allCats)} members={toMemberLite(members)} cycleStartDay={ctx.household.cycle_start_day} /></div>
-              {a.txs.length > mostrarItens && <div className="border-t border-ink/5 px-5 py-3"><Link className="btn-ghost" href={`/gastos?${filtroQS(f, { itens: String(mostrarItens + 100) })}`}>Mostrar mais 100</Link></div>}
+              {a.lista.length > mostrarItens && <div className="border-t border-ink/5 px-5 py-3"><Link className="btn-ghost" href={`/gastos?${filtroQS(f, { itens: String(mostrarItens + 100) })}`}>Mostrar mais 100</Link></div>}
             </section>
           </div>
 

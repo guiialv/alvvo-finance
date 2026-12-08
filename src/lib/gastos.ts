@@ -1,6 +1,8 @@
 import type { Ctx } from "@/lib/context";
 import type { Account, Category, Transaction } from "@/lib/data";
 import { normalizeMerchant } from "@/lib/categorize";
+import { loadTransactions } from "@/lib/data";
+import { toCashView } from "@/lib/cash-flow";
 
 /**
  * Análise de gastos por período (data de cada compra/lançamento).
@@ -18,6 +20,8 @@ export interface Filtro {
   preset: Preset; de: string; ate: string; label: string;
   escopo: "pessoal" | "pj"; tipo: Tipo; origem: "" | "conta" | "cartao"; conta: string; quem: string; q: string;
   grupos: string[]; cats: string[];
+  /** caixa: mês em que o dinheiro saiu (fatura pelo pagamento), igual a Lançamentos, Fluxo e Visão geral. compra: data de cada compra. */
+  criterio: "caixa" | "compra";
 }
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -46,7 +50,7 @@ export function lerFiltro(sp: Record<string, string | string[] | undefined>, hoj
   const label = preset === "personalizado" ? `${dataBR(de)} a ${dataBR(ate)}` : `${PRESETS.find(([p]) => p === preset)![1]} (${dataBR(de)} a ${dataBR(ate)})`;
   const tipo = (["despesa", "receita", "investimento"].includes(one("tipo")) ? one("tipo") : "despesa") as Tipo;
   const origem = (["conta", "cartao"].includes(one("origem")) ? one("origem") : "") as Filtro["origem"];
-  return { preset, de, ate, label, escopo: one("escopo") === "pj" ? "pj" : "pessoal", tipo, origem, conta: one("conta"), quem: one("quem"), q: one("q").trim(), grupos: many("grupo"), cats: many("cat") };
+  return { preset, de, ate, label, escopo: one("escopo") === "pj" ? "pj" : "pessoal", criterio: one("criterio") === "compra" ? "compra" : "caixa", tipo, origem, conta: one("conta"), quem: one("quem"), q: one("q").trim(), grupos: many("grupo"), cats: many("cat") };
 }
 
 /** Query string do filtro (para links, PDF e paginação). */
@@ -55,6 +59,7 @@ export function filtroQS(f: Filtro, extra: Record<string, string> = {}) {
   u.set("periodo", f.preset);
   if (f.preset === "personalizado") { u.set("de", f.de); u.set("ate", f.ate); }
   if (f.escopo !== "pessoal") u.set("escopo", f.escopo);
+  if (f.criterio === "compra") u.set("criterio", "compra");
   if (f.tipo !== "despesa") u.set("tipo", f.tipo);
   if (f.origem) u.set("origem", f.origem);
   if (f.conta) u.set("conta", f.conta);
@@ -66,14 +71,14 @@ export function filtroQS(f: Filtro, extra: Record<string, string> = {}) {
   return u.toString();
 }
 
-export interface Item { id: string; date: string; description: string; amount: number; cat: Category | null; grp: string; catName: string; fora: boolean; account: string | null; cartao: boolean; merchant: string; member: string | null }
+export interface Item { id: string; date: string; mes: string; original: number | null; description: string; amount: number; cat: Category | null; grp: string; catName: string; fora: boolean; account: string | null; cartao: boolean; merchant: string; member: string | null }
 export interface CatTot { id: string; name: string; grp: string; total: number; n: number; prev: number; planned: number; fora: boolean; color?: string | null }
 export interface GrpTot { grp: string; total: number; n: number; prev: number; planned: number; cats: CatTot[]; color?: string | null }
 export interface Estab { key: string; nome: string; total: number; n: number; grp: string; catName: string; meses: number }
 export interface Recorrente { key: string; nome: string; catName: string; grp: string; meses: number; media: number; ultimo: string; anual: number; assinatura: boolean }
 export interface Atencao { titulo: string; detalhe: string; nivel: "alta" | "media" }
 export interface Analise {
-  filtro: Filtro; itens: Item[]; txs: Transaction[]; total: number; totalFora: number; totalPrev: number; meses: number;
+  filtro: Filtro; itens: Item[]; txs: Transaction[]; lista: Transaction[]; total: number; totalFora: number; totalPrev: number; meses: number;
   grupos: GrpTot[]; porMes: { mes: string; total: number }[]; estab: Estab[]; recorrentes: Recorrente[]; atencao: Atencao[];
   prevDe: string; prevAte: string;
 }
@@ -93,6 +98,7 @@ async function loadByDate(ctx: Ctx, f: { de: string; ate: string; escopo: string
   return all;
 }
 
+const shiftMonths = (d: string, n: number) => { const x = new Date(Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1 + n, 1)); return iso(x); };
 const shiftDays = (d: string, n: number) => iso(new Date(Date.parse(d + "T12:00:00Z") + n * 86400000));
 const monthsBetween = (de: string, ate: string) => {
   const out: string[] = [];
@@ -112,8 +118,19 @@ export async function analisarGastos(ctx: Ctx, f: Filtro, cats: Category[], acco
   const prevAte = shiftDays(f.de, -1), prevDe = shiftDays(f.de, -dias);
   // Recorrências: olha pelo menos 6 meses para trás
   const recDe = [f.de, shiftDays(f.ate, -183)].sort()[0];
+  // Critério caixa: carrega os ciclos do período e abre cada fatura paga nas compras dela (mesma régua de Lançamentos)
+  const porCaixa = async (de: string, ate: string) => {
+    const cycles = monthsBetween(de, ate);
+    const raw = await loadTransactions(ctx, { scope: f.escopo, cycles });
+    const cv = await toCashView(ctx, raw, cats, cycles, { detalhe: true });
+    return cv.txs.filter((t) => cycles.includes(t.cycle));
+  };
+  const load = (de: string, ate: string) => (f.criterio === "caixa" ? porCaixa(de, ate) : loadByDate(ctx, { ...f, de, ate }));
+  const prevMeses = monthsBetween(f.de, f.ate).length;
+  const pDe = f.criterio === "caixa" ? shiftMonths(f.de, -prevMeses) : prevDe;
+  const pAte = f.criterio === "caixa" ? shiftDays(f.de, -1) : prevAte;
   const [cur, prev, rec, bud] = await Promise.all([
-    loadByDate(ctx, f), loadByDate(ctx, { ...f, de: prevDe, ate: prevAte }),
+    load(f.de, f.ate), load(pDe, pAte),
     recDe < f.de ? loadByDate(ctx, { ...f, de: recDe, ate: shiftDays(f.de, -1) }) : Promise.resolve([] as Transaction[]),
     ctx.supabase.from("budgets").select("category_id, planned, cycle").eq("household_id", ctx.household.id).in("cycle", monthsBetween(f.de, f.ate)),
   ]);
@@ -145,12 +162,23 @@ export async function analisarGastos(ctx: Ctx, f: Filtro, cats: Category[], acco
   const toItem = (t: Transaction): Item => {
     const c = t.category_id ? byId.get(t.category_id) ?? null : null;
     return {
-      id: t.id, date: t.date, description: t.description, amount: Math.round(val(t) * 100) / 100, cat: c, grp: c?.grp ?? "A classificar", catName: c?.name ?? "A classificar",
+      id: t.id, date: t.date, mes: f.criterio === "caixa" ? t.cycle : t.date.slice(0, 7),
+      original: (t as Transaction & { original_amount?: number }).original_amount != null && Math.abs(Number((t as Transaction & { original_amount?: number }).original_amount) - val(t)) > 0.05 ? Number((t as Transaction & { original_amount?: number }).original_amount) : null,
+      description: t.description, amount: Math.round(val(t) * 100) / 100, cat: c, grp: c?.grp ?? "A classificar", catName: c?.name ?? "A classificar",
       fora: !!c?.excluded_from_totals, account: t.account_id ? accName.get(t.account_id) ?? null : null, cartao: isCard(t),
       merchant: t.merchant_key || normalizeMerchant(t.description), member: t.member_user_id ? memName.get(t.member_user_id) ?? null : null,
     };
   };
   const txs = cur.filter((t) => ok(t, true)).sort((a, b) => b.date.localeCompare(a.date));
+  // Lista editável: no critério caixa, a compra aparece com o id real (parcelas de pagamento somadas)
+  const lista: Transaction[] = [];
+  const porId = new Map<string, Transaction>();
+  for (const t of txs) {
+    const id = t.id.includes(":") ? t.id.split(":").pop()! : t.id;
+    const ja = porId.get(id);
+    if (ja) { ja.amount = Number(ja.amount) + Number(t.amount); continue; }
+    const n = { ...t, id } as Transaction; porId.set(id, n); lista.push(n);
+  }
   const t2cat = (t: Transaction) => t.category_id;
   const itens = txs.map(toItem);
   const prevItens = prev.filter((t) => ok(t, true)).map(toItem);
@@ -185,7 +213,7 @@ export async function analisarGastos(ctx: Ctx, f: Filtro, cats: Category[], acco
   const grupos = [...grpMap.values()].map((g) => ({ ...g, cats: g.cats.sort((a, b) => b.total - a.total) })).sort((a, b) => b.total - a.total);
 
   const porMesMap = new Map<string, number>(monthsBetween(f.de, f.ate).map((m) => [m, 0]));
-  for (const i of itens) if (!i.fora) porMesMap.set(i.date.slice(0, 7), (porMesMap.get(i.date.slice(0, 7)) ?? 0) + i.amount);
+  for (const i of itens) if (!i.fora) porMesMap.set(i.mes, (porMesMap.get(i.mes) ?? 0) + i.amount);
   const porMes = [...porMesMap.entries()].map(([mes, total]) => ({ mes, total }));
 
   // Estabelecimentos
@@ -198,7 +226,7 @@ export async function analisarGastos(ctx: Ctx, f: Filtro, cats: Category[], acco
   const estab = [...em.values()].map(({ ms, ...e }) => ({ ...e, meses: ms.size })).sort((a, b) => b.total - a.total).slice(0, 20);
 
   // Recorrências e assinaturas: mesmo estabelecimento em 3+ meses diferentes, valor parecido
-  const recAll = [...rec.filter((t) => ok(t, true)).map(toItem), ...itens].filter((i) => i.amount > 0 && f.tipo === "despesa");
+  const recAll = [...rec.filter((t) => ok(t, true)).map(toItem), ...itens].map((i) => ({ ...i, amount: i.original ?? i.amount })).filter((i) => i.amount > 0 && f.tipo === "despesa");
   const rm = new Map<string, Item[]>();
   for (const i of recAll) rm.set(i.merchant, [...(rm.get(i.merchant) ?? []), i]);
   const recorrentes: Recorrente[] = [];
@@ -233,14 +261,14 @@ export async function analisarGastos(ctx: Ctx, f: Filtro, cats: Category[], acco
     const unc = catMap.get("_sem");
     if (unc && unc.total > total * 0.05) atencao.push({ nivel: "media", titulo: "Gastos sem categoria", detalhe: `${brl(unc.total)} em ${unc.n} lançamentos ainda não classificados. Classificar melhora a leitura do relatório.` });
   }
-  return { filtro: f, itens, txs, total, totalFora, totalPrev, meses, grupos, porMes, estab, recorrentes, atencao, prevDe, prevAte };
+  return { filtro: f, itens, txs, lista, total, totalFora, totalPrev, meses, grupos, porMes, estab, recorrentes, atencao, prevDe: pDe, prevAte: pAte };
 }
 
 /** Resumo em texto para a IA (sem descrições pessoais além dos estabelecimentos). */
 export function fatosParaIA(a: Analise) {
   const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
   const L: string[] = [];
-  L.push(`Período: ${a.filtro.label} (${a.meses} ${a.meses === 1 ? "mês" : "meses"}). Tipo: ${a.filtro.tipo}.`);
+  L.push(`Período: ${a.filtro.label} (${a.meses} ${a.meses === 1 ? "mês" : "meses"}). Tipo: ${a.filtro.tipo}. Critério: ${a.filtro.criterio === "caixa" ? "mês do pagamento (faturas pelo pagamento)" : "data de cada compra"}.`);
   L.push(`Total: ${brl(a.total)} (período anterior de mesma duração: ${brl(a.totalPrev)}). Reembolsáveis/fora do total: ${brl(a.totalFora)}.`);
   L.push("Por setor e categoria (total · nº de lançamentos · período anterior · orçado):");
   for (const g of a.grupos.slice(0, 12)) {

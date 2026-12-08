@@ -10,7 +10,7 @@ export const maxDuration = 60;
 // Cores da marca
 const INK = rgb(0.11, 0.09, 0.07), MUTED = rgb(0.45, 0.42, 0.38), LINE = rgb(0.88, 0.85, 0.8), GOLD = rgb(0.69, 0.52, 0.2), LOSS = rgb(0.64, 0.25, 0.19), SOFT = rgb(0.97, 0.95, 0.91), GAIN = rgb(0.31, 0.48, 0.32);
 const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-const pct = (v: number, b: number) => (b > 0 ? `${Math.round((v / b) * 100)}%` : "-");
+const pct = (v: number, b: number) => { if (b <= 0) return "-"; const p = (v / b) * 100; return Math.abs(p) < 10 ? `${p.toFixed(1).replace(".", ",")}%` : `${Math.round(p)}%`; };
 // Helvetica padrão (WinAnsi): mantém letras acentuadas e troca o que não pode ser desenhado
 const ok = /[\x20-\x7E\xA0-\xFF–—‘’“”•…€]/;
 const clean = (s: string) => [...String(s ?? "").normalize("NFC").replace(/→/g, "->").replace(/[\t\r\n]+/g, " ")].filter((c) => ok.test(c)).join("");
@@ -73,7 +73,7 @@ export async function GET(req: Request) {
   if (f.grupos.length) filtros.push(`setores: ${f.grupos.join(", ")}`);
   if (f.cats.length) filtros.push(`categorias: ${f.cats.map((id) => cats.find((c) => c.id === id)?.name ?? "").filter(Boolean).join(", ")}`);
   if (f.q) filtros.push(`busca: "${f.q}"`);
-  para(`Filtros: ${filtros.length ? filtros.join(" · ") : "todos os lançamentos do período"}. Valores pela data de cada compra; faturas abertas nas compras; pagamentos de fatura e transferências não entram. Gerado em ${new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}.`, M, CW, 8, R, MUTED, 11);
+  para(`Filtros: ${filtros.length ? filtros.join(" · ") : "todos os lançamentos do período"}. ${f.criterio === "caixa" ? "Meses pelo pagamento: cada fatura conta no mês em que foi paga, aberta nas compras (mesmo critério de Lançamentos, Fluxo e Visão geral); quando uma fatura é paga em partes, cada compra entra na proporção paga no mês." : "Meses pela data de cada compra, independentemente de quando a fatura foi paga."} Pagamentos de fatura e transferências não entram. Gerado em ${new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}.`, M, CW, 8, R, MUTED, 11);
   y -= 6;
 
   // Resumo em caixas
@@ -179,9 +179,9 @@ export async function GET(req: Request) {
         for (const i of its) {
           need(11.5);
           text(dataBR(i.date).slice(0, 5) + "/" + i.date.slice(2, 4), M + 12, 7.8, R, MUTED);
-          text(fit(i.description, 250, 8), M + 60, 8);
-          text(fit(`${i.account ?? (i.cartao ? "cartão" : "conta")}${i.member ? ` · ${i.member}` : ""}`, 130, 7.5), M + 318, 7.5, R, MUTED);
-          right(brl(i.amount), W - M, 8, R, i.amount < 0 ? GAIN : INK);
+          text(fit(i.description, i.original != null ? 205 : 250, 8), M + 60, 8);
+          text(fit(`${i.account ?? (i.cartao ? "cartão" : "conta")}${i.member ? ` · ${i.member}` : ""}`, i.original != null ? 95 : 130, 7.5), M + (i.original != null ? 270 : 318), 7.5, R, MUTED);
+          right(i.original != null ? `${brl(i.amount)} (de ${brl(i.original)})` : brl(i.amount), W - M, 8, R, i.amount < 0 ? GAIN : INK);
           y -= 11;
         }
         y -= 4;
