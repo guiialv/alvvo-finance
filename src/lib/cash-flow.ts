@@ -14,12 +14,17 @@ export interface CashView {
   faturas: { abertas: number; semDetalhe: number; valor: number; fora: number };
   /** Contas pagas fora das contas importadas (marcadas como pagas na Agenda ou lançadas à mão, sem conta) */
   foraDoExtrato: number;
+  /** Compras do cartão cobertas pelos pagamentos de fatura do período (valor cheio, mês = mês do pagamento) */
+  cartao: Transaction[];
+  /** Pagamentos de fatura do período que foram abertos nas compras */
+  pagamentosAbertos: Set<string>;
 }
 
 /**
  * Visão de caixa: o que entrou e saiu da conta corrente em cada ciclo. O pagamento de uma fatura é
- * substituído pelas compras daquela fatura (consumidas no ciclo anterior), proporcionalmente ao valor
- * pago — assim o fluxo mostra em que grupos/categorias o dinheiro do mês realmente foi gasto.
+ * substituído pelas compras que ele quitou, com o valor cheio de cada compra, como no banco: um pagamento
+ * (inclusive antecipado) quita as compras da fatura feitas até a data dele; as compras posteriores ficam
+ * para o pagamento seguinte da mesma fatura.
  */
 /** `cycles` = ciclos do período exibido (para os totais de transferências/faturas); os demais ciclos carregados seguem o mesmo critério. */
 export async function toCashView(ctx: Ctx, txs: Transaction[], cats: Category[], cycles: string[]): Promise<CashView> {
@@ -32,31 +37,62 @@ export async function toCashView(ctx: Ctx, txs: Transaction[], cats: Category[],
 
   // Compras das faturas pagas no período
   const payments = all.filter((t) => cashCycles.has(t.cycle) && t.source === "extrato" && isFaturaPayment(t) && (t.flow ?? "saida") === "saida");
+  type B = { id: string; due_date: string; statement_total: number | null; current_total: number | null };
+  let bsCache: B[] | null = null;
+  const batches = async () => bsCache ??= ((await ctx.supabase.from("import_batches").select("id, due_date, statement_total, current_total")
+    .eq("household_id", ctx.household.id).eq("doc_type", "fatura").not("due_date", "is", null)).data ?? []) as B[];
   // Pagamento antecipado (antes do vencimento) ainda sem fatura ligada: liga à fatura que vence logo depois
   // cujo total dos lançamentos, descontado o que já foi pago no vencimento, bate com o valor
-  const loose = payments.filter((p) => !p.reconciled_batch_id);
-  if (loose.length) {
-    const { data: bs } = await ctx.supabase.from("import_batches").select("id, due_date, statement_total, current_total")
-      .eq("household_id", ctx.household.id).eq("doc_type", "fatura").not("due_date", "is", null);
-    const used = new Set<string>();
+  const used = new Set<string>();
+  const ligar = async (ps: Tx[]) => {
+    const loose = ps.filter((p) => !p.reconciled_batch_id).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+    if (!loose.length) return;
+    const bs = await batches();
     for (const p of loose) {
       const lim = new Date(Date.parse(p.date) + 25 * 86400000).toISOString().slice(0, 10);
       const v = Math.abs(Number(p.amount));
-      const hit = ((bs ?? []) as { id: string; due_date: string; statement_total: number | null; current_total: number | null }[])
-        .filter((b) => b.due_date >= p.date && b.due_date <= lim && !used.has(b.id))
-        .find((b) => {
-          const cur = Number(b.current_total ?? b.statement_total ?? 0), st = Number(b.statement_total ?? 0);
-          return Math.abs(cur - st - v) < 0.05 || Math.abs(cur - v) < 0.05;
-        });
+      const hit = bs.filter((b) => b.due_date >= p.date && b.due_date <= lim && !used.has(b.id)).find((b) => {
+        const cur = Number(b.current_total ?? b.statement_total ?? 0), st = Number(b.statement_total ?? 0);
+        return Math.abs(cur - st - v) < 0.05 || Math.abs(cur - v) < 0.05;
+      });
       if (hit) { used.add(hit.id); p.reconciled_batch_id = hit.id; }
     }
-  }
+  };
+  await ligar(payments);
   const batchIds = [...new Set(payments.map((p) => p.reconciled_batch_id).filter((x): x is string => !!x))];
+
+  // Todos os pagamentos de cada fatura (inclusive os de outros meses), para saber o que cada um quitou
+  const porFatura = new Map<string, Tx[]>();
+  for (const p of payments) if (p.reconciled_batch_id) porFatura.set(p.reconciled_batch_id, [...(porFatura.get(p.reconciled_batch_id) ?? []), p]);
+  if (batchIds.length) {
+    const payCats = cats.filter((c) => c.name === "Pagamento de fatura").map((c) => c.id);
+    const dues = (await batches()).filter((b) => batchIds.includes(b.id)).map((b) => b.due_date).sort();
+    if (payCats.length && dues.length) {
+      const de = new Date(Date.parse(dues[0]) - 60 * 86400000).toISOString().slice(0, 10);
+      const ate = new Date(Date.parse(dues[dues.length - 1]) + 20 * 86400000).toISOString().slice(0, 10);
+      const outros = await fetchAll<Tx>(() => ctx.supabase.from("transactions").select("*").eq("household_id", ctx.household.id)
+        .eq("source", "extrato").in("category_id", payCats).gte("date", de).lte("date", ate));
+      const ja = new Set(payments.map((p) => p.id));
+      const extra = outros.filter((o) => !ja.has(o.id) && (o.flow ?? "saida") === "saida");
+      await ligar(extra);
+      for (const o of extra) if (o.reconciled_batch_id && batchIds.includes(o.reconciled_batch_id)) porFatura.set(o.reconciled_batch_id, [...(porFatura.get(o.reconciled_batch_id) ?? []), o]);
+    }
+  }
   const items = batchIds.length
-    ? await fetchAll<Tx>(() => ctx.supabase.from("transactions").select("id, category_id, kind, amount, import_batch_id, scope").eq("household_id", ctx.household.id).in("import_batch_id", batchIds))
+    ? await fetchAll<Tx>(() => ctx.supabase.from("transactions").select("*").eq("household_id", ctx.household.id).in("import_batch_id", batchIds))
     : [];
-  const byBatch = new Map<string, Tx[]>();
-  for (const it of items) byBatch.set(it.import_batch_id!, [...(byBatch.get(it.import_batch_id!) ?? []), it]);
+  // Cada compra vai para o primeiro pagamento da fatura feito na data da compra ou depois dela
+  const quitadas = new Map<string, Tx[]>(); // pagamento -> compras
+  for (const [b, ps] of porFatura) {
+    const ord = [...ps].sort((x, y) => x.date.localeCompare(y.date) || x.id.localeCompare(y.id));
+    for (const it of items.filter((i) => i.import_batch_id === b)) {
+      const p = ord.find((x) => x.date >= it.date) ?? ord[ord.length - 1];
+      quitadas.set(p.id, [...(quitadas.get(p.id) ?? []), it]);
+    }
+  }
+  const temItens = new Set(items.map((i) => i.import_batch_id));
+  const cartao: Transaction[] = [];
+  const pagamentosAbertos = new Set<string>();
 
   const out: Transaction[] = [];
   const transfers = { entrou: 0, saiu: 0 };
@@ -78,19 +114,20 @@ export async function toCashView(ctx: Ctx, txs: Transaction[], cats: Category[],
     const inPeriod = cycles.includes(t.cycle);
     if (isFaturaPayment(t) && (t.flow ?? "saida") === "saida") {
       if (inPeriod) faturas.valor += v;
-      const its = (t.reconciled_batch_id && byBatch.get(t.reconciled_batch_id)) || [];
-      const net = its.reduce((a, i) => a + Number(i.amount), 0);
-      if (its.length && net > 0.005) {
-        if (inPeriod) faturas.abertas++;
-        const f = v / net;
+      if (t.reconciled_batch_id && temItens.has(t.reconciled_batch_id)) {
+        const its = quitadas.get(t.id) ?? [];
+        if (inPeriod) { faturas.abertas++; pagamentosAbertos.add(t.id); }
         for (const i of its) {
           const ci = i.category_id ? byId.get(i.category_id) : undefined;
           // Compra de outro escopo (ex.: custo PJ no cartão pessoal), reembolsável ou transferência: não é gasto pessoal
           if (i.scope !== t.scope || ci?.excluded_from_totals || (ci?.kind ?? i.kind) === "transferencia") {
-            if (inPeriod) faturas.fora += Number(i.amount) * f;
+            if (inPeriod) faturas.fora += Number(i.amount);
             if (i.scope !== t.scope) continue;
           }
-          out.push({ ...t, id: `${t.id}:${i.id}`, category_id: i.category_id, kind: i.kind, amount: Number(i.amount) * f } as Transaction);
+          // Data do pagamento (o dinheiro saiu nesse dia); a data da compra fica em data_compra
+          const row = { ...i, cycle: t.cycle, date: t.date, data_compra: i.date } as Transaction;
+          if (inPeriod) cartao.push(row);
+          out.push(row);
         }
       } else {
         if (inPeriod) faturas.semDetalhe++;
@@ -104,5 +141,5 @@ export async function toCashView(ctx: Ctx, txs: Transaction[], cats: Category[],
     }
     out.push(t);
   }
-  return { txs: out, competencia, transfers, faturas, foraDoExtrato };
+  return { txs: out, competencia, transfers, faturas, foraDoExtrato, cartao, pagamentosAbertos };
 }

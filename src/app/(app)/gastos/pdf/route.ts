@@ -73,7 +73,7 @@ export async function GET(req: Request) {
   if (f.grupos.length) filtros.push(`setores: ${f.grupos.join(", ")}`);
   if (f.cats.length) filtros.push(`categorias: ${f.cats.map((id) => cats.find((c) => c.id === id)?.name ?? "").filter(Boolean).join(", ")}`);
   if (f.q) filtros.push(`busca: "${f.q}"`);
-  para(`Filtros: ${filtros.length ? filtros.join(" · ") : "todos os lançamentos do período"}. ${f.criterio === "caixa" ? "Meses pelo pagamento: cada fatura entra no mês em que foi paga, com o valor de cada compra (se foi paga em partes, no mês em que a maior parte foi paga). É o mesmo critério de Lançamentos, Fluxo e Visão geral, que dividem a fatura paga em partes entre os meses." : "Meses pela data de cada compra, independentemente de quando a fatura foi paga."} Pagamentos de fatura e transferências não entram. Gerado em ${new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}.`, M, CW, 8, R, MUTED, 11);
+  para(`Filtros: ${filtros.length ? filtros.join(" · ") : "todos os lançamentos do período"}. ${f.criterio === "caixa" ? "Meses pelo pagamento, como no banco: cada pagamento de fatura (inclusive antecipado) quita as compras feitas até a data dele, que entram com o valor cheio no mês do pagamento; as compras posteriores entram no mês do pagamento seguinte. Mesmo critério de Lançamentos, Fluxo e Visão geral." : "Meses pela data de cada compra, independentemente de quando a fatura foi paga."} Pagamentos de fatura e transferências não entram. Gerado em ${new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}.`, M, CW, 8, R, MUTED, 11);
   y -= 6;
 
   // Resumo em caixas

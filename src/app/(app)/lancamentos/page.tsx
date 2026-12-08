@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireArea } from "@/lib/context";
 import { currentCycle, cycleRange, isValidCycle } from "@/lib/cycle";
-import { categoryIndex, fetchAll, loadAccounts, loadCategories, loadMembers, loadTransactions, type Transaction } from "@/lib/data";
+import { categoryIndex, loadAccounts, loadCategories, loadMembers, loadTransactions, type Transaction } from "@/lib/data";
 import { toCashView } from "@/lib/cash-flow";
 import { buildFlow } from "@/lib/flow";
 import { formatBRL } from "@/lib/format";
@@ -28,7 +28,6 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
   type T = Transaction & { flow?: "entrada" | "saida" | null; reconciled_batch_id?: string | null };
   const cardIds = new Set(accounts.filter((a) => a.type === "cartao").map((a) => a.id));
   const isCard = (t: T) => (t.account_id ? cardIds.has(t.account_id) : false) || t.source === "fatura" || (!!t.import_batch_id && t.source !== "extrato");
-  const isPayment = (t: T) => !!t.category_id && byId.get(t.category_id)?.name === "Pagamento de fatura";
 
   // Critério de caixa (igual a Visão geral, Orçamento e Fluxo): com extrato no ciclo, as compras no cartão que aparecem
   // são as das faturas PAGAS neste ciclo (consumo do mês anterior), cada uma na sua categoria — e o pagamento da fatura
@@ -41,18 +40,10 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
   const fl = buildFlow(cv.txs.filter((t) => t.cycle === cycle), scopeCats);
   const tot = { renda: fl?.receitas ?? 0, despesas: fl?.despesas ?? 0, invest: fl?.investimentos ?? 0, sobra: fl?.saldo ?? 0 };
   let base: T[] = raw;
-  const factor = new Map<string, number>(); // fatura -> valor pago / total das compras (pagamento parcial)
-  const openedPay = new Set<string>();
+  // Compras quitadas pelos pagamentos de fatura deste ciclo (valor cheio, como no banco)
+  const openedPay = cv.pagamentosAbertos;
   if (hasExtrato) {
-    const pays = raw.filter((t) => t.source === "extrato" && isPayment(t) && (t.flow ?? "saida") === "saida" && t.reconciled_batch_id);
-    const ids = [...new Set(pays.map((t) => t.reconciled_batch_id!))];
-    const items = ids.length ? await fetchAll<T>(() => ctx.supabase.from("transactions").select("*").eq("household_id", ctx.household.id).eq("scope", scope).in("import_batch_id", ids)) : [];
-    for (const id of ids) {
-      const net = items.filter((i) => i.import_batch_id === id).reduce((a, i) => a + Number(i.amount), 0);
-      const paid = pays.filter((t) => t.reconciled_batch_id === id).reduce((a, t) => a + Math.abs(Number(t.amount)), 0);
-      if (net > 0.005) { factor.set(id, paid / net); for (const t of pays) if (t.reconciled_batch_id === id) openedPay.add(t.id); }
-    }
-    base = [...raw.filter((t) => !isCard(t)), ...items.filter((i) => factor.has(i.import_batch_id!))]
+    base = [...raw.filter((t) => !isCard(t)), ...cv.cartao.map((t) => ({ ...t, date: (t as T & { data_compra?: string }).data_compra ?? t.date }) as T)]
       .sort((a, b) => b.date.localeCompare(a.date));
   }
   let txs = base;
@@ -67,7 +58,7 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
   const isIncome = (t: T) => ((t.category_id && byId.get(t.category_id)?.kind) || t.kind) === "receita";
   const flowOf = (t: T): "entrada" | "saida" => t.flow ?? (isIncome(t) ? "entrada" : Number(t.amount) < 0 ? "entrada" : "saida");
   const cash = (txs as T[]).filter((t) => !isCard(t) && !openedPay.has(t.id));
-  const cardOpened = hasExtrato ? (txs as T[]).filter((t) => isCard(t) && t.import_batch_id && factor.has(t.import_batch_id)).reduce((a, t) => a + Number(t.amount) * factor.get(t.import_batch_id!)!, 0) : 0;
+  const cardOpened = hasExtrato ? (txs as T[]).filter((t) => isCard(t)).reduce((a, t) => a + Number(t.amount), 0) : 0;
   const out = cash.filter((t) => flowOf(t) === "saida").reduce((a, t) => a + Math.abs(Number(t.amount)), 0) + cardOpened;
   const inc = cash.filter((t) => flowOf(t) === "entrada").reduce((a, t) => a + Math.abs(Number(t.amount)), 0);
   const filtrado = !!(sp.categoria || sp.grupo || sp.q || sp.origem);
@@ -79,7 +70,7 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
 
   return (
     <div>
-      <PageHeader title="Lançamentos" subtitle={hasExtrato ? "O que entrou e saiu da conta no ciclo. As faturas pagas aparecem abertas nas compras delas (consumo do mês anterior), cada uma na sua categoria. Clique em um lançamento para ver os detalhes." : "Ciclo sem extrato importado: mostra as compras do cartão das faturas que vencem no ciclo. Clique em um lançamento para ver os detalhes."}>
+      <PageHeader title="Lançamentos" subtitle={hasExtrato ? "O que entrou e saiu da conta no mês. Cada pagamento de fatura aparece aberto nas compras que ele quitou, com o valor cheio: um pagamento antecipado quita as compras feitas até a data dele, e as seguintes ficam para o próximo pagamento. Toque em um lançamento para ver os detalhes." : "Ciclo sem extrato importado: mostra as compras do cartão das faturas que vencem no ciclo. Clique em um lançamento para ver os detalhes."}>
         <ScopeTabs scope={scope} basePath="/lancamentos" params={{ ciclo: cycle }} />
         <CycleNav cycle={cycle} startDay={startDay} basePath="/lancamentos" params={{ escopo: scope, categoria: sp.categoria, q: sp.q }} />
       </PageHeader>
@@ -124,7 +115,7 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
             <span className="rounded-full px-3 py-1" style={{ background: KPI_BG.despesas }} title="Saídas dos lançamentos filtrados; cada fatura paga entra pelas compras dela">Saídas <b className="tabular-nums">{formatBRL(out)}</b></span>
           </>}
           {cardTotal !== 0 && (hasExtrato
-            ? <span className="text-ink/45" title="Valor das faturas pagas neste ciclo; na lista, cada uma aparece aberta nas compras dela">Faturas pagas <b className="tabular-nums text-ink/60">{formatBRL(cardTotal)}</b>{openedPay.size ? ` · ${openedPay.size} pagamento(s) aberto(s) por compra` : ""}</span>
+            ? <span className="text-ink/45" title="Compras do cartão quitadas pelos pagamentos de fatura deste mês, com o valor cheio de cada compra">Compras do cartão pagas no mês <b className="tabular-nums text-ink/60">{formatBRL(cardTotal)}</b>{openedPay.size ? ` · ${openedPay.size} ${openedPay.size === 1 ? "pagamento de fatura" : "pagamentos de fatura"}` : ""}</span>
             : <span className="text-ink/45" title="Compras no cartão das faturas do ciclo">Cartões <b className="tabular-nums text-ink/60">{formatBRL(cardTotal)}</b></span>)}
         </div>
       </div>
