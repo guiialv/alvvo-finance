@@ -71,7 +71,7 @@ export function filtroQS(f: Filtro, extra: Record<string, string> = {}) {
   return u.toString();
 }
 
-export interface Item { id: string; date: string; mes: string; original: number | null; description: string; amount: number; cat: Category | null; grp: string; catName: string; fora: boolean; account: string | null; cartao: boolean; merchant: string; member: string | null }
+export interface Item { id: string; date: string; mes: string; original: number | null; parcela: { n: number; de: number } | null; description: string; amount: number; cat: Category | null; grp: string; catName: string; fora: boolean; account: string | null; cartao: boolean; merchant: string; member: string | null }
 export interface CatTot { id: string; name: string; grp: string; total: number; n: number; prev: number; planned: number; fora: boolean; color?: string | null }
 export interface GrpTot { grp: string; total: number; n: number; prev: number; planned: number; cats: CatTot[]; color?: string | null }
 export interface Estab { key: string; nome: string; total: number; n: number; grp: string; catName: string; meses: number }
@@ -79,7 +79,7 @@ export interface Recorrente { key: string; nome: string; catName: string; grp: s
 export interface Atencao { titulo: string; detalhe: string; nivel: "alta" | "media" }
 export interface Analise {
   filtro: Filtro; itens: Item[]; txs: Transaction[]; lista: Transaction[]; total: number; totalFora: number; totalPrev: number; meses: number;
-  grupos: GrpTot[]; porMes: { mes: string; total: number }[]; estab: Estab[]; recorrentes: Recorrente[]; atencao: Atencao[];
+  grupos: GrpTot[]; porMes: { mes: string; total: number; parcelado: number }[]; totalParcelado: number; estab: Estab[]; recorrentes: Recorrente[]; atencao: Atencao[];
   prevDe: string; prevAte: string;
 }
 
@@ -165,7 +165,8 @@ export async function analisarGastos(ctx: Ctx, f: Filtro, cats: Category[], acco
     return {
       id: t.id, date: (t as Transaction & { data_compra?: string }).data_compra ?? t.date, mes: f.criterio === "caixa" ? t.cycle : t.date.slice(0, 7),
       original: (t as Transaction & { original_amount?: number }).original_amount != null && Math.abs(Number((t as Transaction & { original_amount?: number }).original_amount) - val(t)) > 0.05 ? Number((t as Transaction & { original_amount?: number }).original_amount) : null,
-      description: t.description, amount: Math.round(val(t) * 100) / 100, cat: c, grp: c?.grp ?? "A classificar", catName: c?.name ?? "A classificar",
+      description: t.description, amount: Math.round(val(t) * 100) / 100,
+      parcela: t.installment_total && t.installment_no ? { n: Number(t.installment_no), de: Number(t.installment_total) } : null, cat: c, grp: c?.grp ?? "A classificar", catName: c?.name ?? "A classificar",
       fora: !!c?.excluded_from_totals, account: t.account_id ? accName.get(t.account_id) ?? null : null, cartao: isCard(t),
       merchant: t.merchant_key || normalizeMerchant(t.description), member: t.member_user_id ? memName.get(t.member_user_id) ?? null : null,
     };
@@ -214,9 +215,13 @@ export async function analisarGastos(ctx: Ctx, f: Filtro, cats: Category[], acco
   }
   const grupos = [...grpMap.values()].map((g) => ({ ...g, cats: g.cats.sort((a, b) => b.total - a.total) })).sort((a, b) => b.total - a.total);
 
-  const porMesMap = new Map<string, number>(monthsBetween(f.de, f.ate).map((m) => [m, 0]));
-  for (const i of itens) if (!i.fora) porMesMap.set(i.mes, (porMesMap.get(i.mes) ?? 0) + i.amount);
-  const porMes = [...porMesMap.entries()].map(([mes, total]) => ({ mes, total }));
+  const porMesMap = new Map<string, { total: number; parcelado: number }>(monthsBetween(f.de, f.ate).map((m) => [m, { total: 0, parcelado: 0 }]));
+  for (const i of itens) if (!i.fora) {
+    const m = porMesMap.get(i.mes) ?? { total: 0, parcelado: 0 };
+    m.total += i.amount; if (i.parcela) m.parcelado += i.amount; porMesMap.set(i.mes, m);
+  }
+  const porMes = [...porMesMap.entries()].map(([mes, v]) => ({ mes, ...v }));
+  const totalParcelado = itens.filter((i) => !i.fora && i.parcela).reduce((a, i) => a + i.amount, 0);
 
   // Estabelecimentos
   const em = new Map<string, Estab & { ms: Set<string> }>();
@@ -228,7 +233,7 @@ export async function analisarGastos(ctx: Ctx, f: Filtro, cats: Category[], acco
   const estab = [...em.values()].map(({ ms, ...e }) => ({ ...e, meses: ms.size })).sort((a, b) => b.total - a.total).slice(0, 20);
 
   // Recorrências e assinaturas: mesmo estabelecimento em 3+ meses diferentes, valor parecido
-  const recAll = [...rec.filter((t) => ok(t, true)).map(toItem), ...itens].map((i) => ({ ...i, amount: i.original ?? i.amount })).filter((i) => i.amount > 0 && f.tipo === "despesa");
+  const recAll = [...rec.filter((t) => ok(t, true)).map(toItem), ...itens].map((i) => ({ ...i, amount: i.original ?? i.amount })).filter((i) => i.amount > 0 && !i.parcela && f.tipo === "despesa");
   const rm = new Map<string, Item[]>();
   for (const i of recAll) rm.set(i.merchant, [...(rm.get(i.merchant) ?? []), i]);
   const recorrentes: Recorrente[] = [];
@@ -263,7 +268,7 @@ export async function analisarGastos(ctx: Ctx, f: Filtro, cats: Category[], acco
     const unc = catMap.get("_sem");
     if (unc && unc.total > total * 0.05) atencao.push({ nivel: "media", titulo: "Gastos sem categoria", detalhe: `${brl(unc.total)} em ${unc.n} lançamentos ainda não classificados. Classificar melhora a leitura do relatório.` });
   }
-  return { filtro: f, itens, txs, lista, total, totalFora, totalPrev, meses, grupos, porMes, estab, recorrentes, atencao, prevDe: pDe, prevAte: pAte };
+  return { filtro: f, itens, txs, lista, totalParcelado, total, totalFora, totalPrev, meses, grupos, porMes, estab, recorrentes, atencao, prevDe: pDe, prevAte: pAte };
 }
 
 /** Resumo em texto para a IA (sem descrições pessoais além dos estabelecimentos). */
@@ -281,7 +286,8 @@ export function fatosParaIA(a: Analise) {
   for (const e of a.estab.slice(0, 15)) L.push(`- ${e.nome}: ${brl(e.total)} · ${e.n} · ${e.meses} · ${e.catName}`);
   L.push("Recorrentes/assinaturas (média mensal · meses · custo anual):");
   for (const r of a.recorrentes.slice(0, 20)) L.push(`- ${r.nome} (${r.catName})${r.assinatura ? " [assinatura]" : ""}: ${brl(r.media)} · ${r.meses} · ${brl(r.anual)}/ano`);
-  L.push("Evolução mensal: " + a.porMes.map((m) => `${mesLabel(m.mes)} ${brl(m.total)}`).join(", "));
+  L.push(`Parcelamentos: ${brl(a.totalParcelado)} do total (${a.total > 0 ? Math.round((a.totalParcelado / a.total) * 100) : 0}%); compras à vista: ${brl(a.total - a.totalParcelado)}.`);
+  L.push("Evolução mensal (total · parcelas): " + a.porMes.map((m) => `${mesLabel(m.mes)} ${brl(m.total)} · ${brl(m.parcelado)}`).join(", "));
   return L.join("\n");
 }
 

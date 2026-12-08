@@ -94,7 +94,7 @@ export default async function GastosPage({ searchParams }: { searchParams: Promi
         <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Kpi label={`${tipoLabel} no período`} value={a.total} accent="#a33f30" sub={a.totalPrev ? `${a.total >= a.totalPrev ? "+" : "−"}${pct(Math.abs(a.total - a.totalPrev), a.totalPrev)} vs. período anterior (${formatBRL(a.totalPrev)})` : "sem período anterior"} />
           <Kpi label="Média por mês" value={a.total / Math.max(1, a.meses)} accent="#7a5c32" sub={`${a.meses} ${a.meses === 1 ? "mês" : "meses"}`} />
-          <Kpi label="Lançamentos" value={0} bg="linear-gradient(150deg,#fffdf8,#f3eadb)" accent="#5b6b7a" sub={<span className="text-[22px] font-semibold text-ink sm:text-[28px]">{a.itens.length}</span>} />
+          <Kpi label="Parcelamentos" value={a.totalParcelado} accent="#b08433" sub={`${a.total > 0 ? Math.round((a.totalParcelado / a.total) * 100) : 0}% do total · à vista ${formatBRL(a.total - a.totalParcelado)}`} />
           <Kpi label="Fora do total (reembolsáveis)" value={a.totalFora} accent="#8a7f70" sub="categorias marcadas como fora do total" />
         </div>
 
@@ -178,9 +178,14 @@ export default async function GastosPage({ searchParams }: { searchParams: Promi
 
             {a.porMes.length > 1 && (
               <section className="card">
-                <h2 className="mb-3">Mês a mês</h2>
+                <h2>Mês a mês</h2>
+                <p className="mb-3 text-xs text-ink/50"><span className="mr-1 inline-block h-2 w-2 rounded-full bg-[#a33f30]" />À vista no mês <span className="ml-3 mr-1 inline-block h-2 w-2 rounded-full bg-[#d9b874]" />Parcelas</p>
                 <div className="space-y-2">{a.porMes.map((m) => (
-                  <div key={m.mes} className="grid grid-cols-[52px_1fr_auto] items-center gap-3 text-sm"><span className="text-ink/55">{mesLabel(m.mes)}</span><Bar value={Math.max(0, m.total)} max={maxM} color="#a33f30" /><span className="tabular-nums">{formatBRL(m.total)}</span></div>
+                  <div key={m.mes} className="grid grid-cols-[52px_1fr_auto] items-center gap-3 text-sm" title={`À vista ${formatBRL(m.total - m.parcelado)} · Parcelas ${formatBRL(m.parcelado)}`}>
+                    <span className="text-ink/55">{mesLabel(m.mes)}</span>
+                    <span className="flex h-2 overflow-hidden rounded-full bg-ink/[0.06]"><span className="h-full bg-[#a33f30]" style={{ width: `${(Math.max(0, m.total - m.parcelado) / maxM) * 100}%` }} /><span className="h-full bg-[#d9b874]" style={{ width: `${(Math.max(0, m.parcelado) / maxM) * 100}%` }} /></span>
+                    <span className="text-right tabular-nums">{formatBRL(m.total)}<span className="block text-[10.5px] text-ink/45">parc. {formatBRL(m.parcelado)}</span></span>
+                  </div>
                 ))}</div>
               </section>
             )}

@@ -80,7 +80,7 @@ export async function GET(req: Request) {
   const boxes: [string, string, string][] = [
     ["Total no período", brl(a.total), a.totalPrev ? `${a.total >= a.totalPrev ? "+" : "-"}${pct(Math.abs(a.total - a.totalPrev), a.totalPrev)} vs. período anterior` : "sem período anterior"],
     ["Média por mês", brl(a.total / Math.max(1, a.meses)), `${a.meses} ${a.meses === 1 ? "mês" : "meses"}`],
-    ["Lançamentos", String(a.itens.length), `${a.estab.length ? `${a.grupos.length} setores` : ""}`],
+    ["Parcelamentos", brl(a.totalParcelado), `${pct(a.totalParcelado, a.total)} do total · à vista ${brl(a.total - a.totalParcelado)}`],
     ["Fora do total", brl(a.totalFora), "reembolsáveis e similares"],
   ];
   need(62);
@@ -136,14 +136,18 @@ export async function GET(req: Request) {
     if (a.totalFora) { text("Fora do total (reembolsáveis)", cols.cat, 8.5, R, MUTED); right(brl(a.totalFora), cols.tot, 8.5, R, MUTED); y -= 12; }
   }
 
-  // Mês a mês
+  // Mês a mês: compras à vista (do próprio mês) x parcelas de compras anteriores
   if (a.porMes.length > 1) {
     h2("Mês a mês");
+    para("Barra escura: compras feitas à vista no mês. Barra clara: parcelas de compras parceladas.", M, CW, 8, R, MUTED, 11); y -= 2;
     const max = Math.max(1, ...a.porMes.map((m) => m.total));
+    need(14); right("À vista", W - M - 150, 7, B, MUTED); right("Parcelas", W - M - 75, 7, B, MUTED); right("Total", W - M, 7, B, MUTED); y -= 12;
     for (const m of a.porMes) {
       need(14); text(mesLabel(m.mes), M, 8.5, R, MUTED);
-      page.drawRectangle({ x: M + 50, y: y - 1, width: Math.max(1, (CW - 150) * Math.max(0, m.total) / max), height: 7, color: LOSS, opacity: 0.75 });
-      right(brl(m.total), W - M, 8.5); y -= 13;
+      const larg = CW - 290, av = Math.max(0, m.total - m.parcelado);
+      page.drawRectangle({ x: M + 50, y: y - 1, width: Math.max(1, larg * av / max), height: 7, color: LOSS, opacity: 0.8 });
+      if (m.parcelado > 0) page.drawRectangle({ x: M + 50 + larg * av / max, y: y - 1, width: Math.max(1, larg * m.parcelado / max), height: 7, color: GOLD, opacity: 0.55 });
+      right(brl(av), W - M - 150, 8, R, MUTED); right(brl(m.parcelado), W - M - 75, 8, R, MUTED); right(brl(m.total), W - M, 8.5); y -= 13;
     }
   }
 
@@ -167,6 +171,27 @@ export async function GET(req: Request) {
     if (subs.length) { y -= 2; need(13); text(`Assinaturas: ${brl(subs.reduce((s, r) => s + r.media, 0))} por mês, ${brl(subs.reduce((s, r) => s + r.anual, 0))} por ano.`, M, 9, B, GAIN); y -= 13; }
   }
 
+  // Parcelamentos: em que parcela está cada compra e quanto ainda falta
+  const parcs = a.itens.filter((i) => i.parcela && i.amount > 0);
+  if (parcs.length) {
+    h2("Compras parceladas");
+    para("Parcela cobrada no período (n de N), quantas faltam e o valor que ainda vai entrar nas próximas faturas.", M, CW, 8, R, MUTED, 11); y -= 2;
+    // Mantém a parcela mais recente de cada compra
+    const ult = new Map<string, typeof parcs[number]>();
+    for (const i of parcs) { const k = `${i.merchant}|${i.parcela!.de}|${i.amount.toFixed(2)}`; const o = ult.get(k); if (!o || i.parcela!.n > o.parcela!.n) ult.set(k, i); }
+    const lista = [...ult.values()].sort((x, z) => (z.parcela!.de - z.parcela!.n) * z.amount - (x.parcela!.de - x.parcela!.n) * x.amount);
+    need(16); text("Compra", M, 7, B, MUTED); right("Parcela", M + 300, 7, B, MUTED); right("Valor", M + 370, 7, B, MUTED); right("Faltam", M + 420, 7, B, MUTED); right("A pagar", W - M, 7, B, MUTED); y -= 6; rule(); y -= 11;
+    let falta = 0;
+    for (const i of lista) {
+      const p = i.parcela!, resta = Math.max(0, p.de - p.n), vr = resta * i.amount; falta += vr;
+      need(12);
+      text(fit(i.description, 240, 8), M, 8); right(`${p.n}/${p.de}`, M + 300, 8, B, p.n >= p.de ? GAIN : p.n / p.de < 0.5 ? LOSS : GOLD);
+      right(brl(i.amount), M + 370, 8); right(resta ? String(resta) : "última", M + 420, 8, R, MUTED); right(resta ? brl(vr) : "-", W - M, 8);
+      y -= 11.5;
+    }
+    need(14); rule(INK); y -= 12; text("Ainda a pagar nas próximas faturas", M, 9, B); right(brl(falta), W - M, 9, B); y -= 12;
+  }
+
   // Itens por setor e categoria
   if (a.itens.length) {
     newPage();
@@ -179,7 +204,11 @@ export async function GET(req: Request) {
         for (const i of its) {
           need(11.5);
           text(dataBR(i.date).slice(0, 5) + "/" + i.date.slice(2, 4), M + 12, 7.8, R, MUTED);
-          text(fit(i.description, i.original != null ? 205 : 250, 8), M + 60, 8);
+          const larg = (i.original != null ? 205 : 250) - (i.parcela ? 34 : 0);
+          const desc = fit(i.description, larg, 8);
+          text(desc, M + 60, 8);
+          // Parcela: (n/N) — vermelho no começo, dourado na metade final, verde na última
+          if (i.parcela) page.drawText(`(${i.parcela.n}/${i.parcela.de})`, { x: M + 60 + R.widthOfTextAtSize(desc, 8) + 4, y, size: 7.5, font: B, color: i.parcela.n >= i.parcela.de ? GAIN : i.parcela.n / i.parcela.de < 0.5 ? LOSS : GOLD });
           text(fit(`${i.account ?? (i.cartao ? "cartão" : "conta")}${i.member ? ` · ${i.member}` : ""}`, i.original != null ? 95 : 130, 7.5), M + (i.original != null ? 270 : 318), 7.5, R, MUTED);
           right(i.original != null ? `${brl(i.amount)} (de ${brl(i.original)})` : brl(i.amount), W - M, 8, R, i.amount < 0 ? GAIN : INK);
           y -= 11;
