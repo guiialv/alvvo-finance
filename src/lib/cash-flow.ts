@@ -86,8 +86,9 @@ export async function toCashView(ctx: Ctx, txs: Transaction[], cats: Category[],
   for (const [b, ps] of porFatura) {
     const ord = [...ps].sort((x, y) => x.date.localeCompare(y.date) || x.id.localeCompare(y.id));
     for (const it of items.filter((i) => i.import_batch_id === b)) {
-      const p = ord.find((x) => x.date >= it.date) ?? ord[ord.length - 1];
-      quitadas.set(p.id, [...(quitadas.get(p.id) ?? []), it]);
+      // Compra feita depois do último pagamento conhecido: será quitada no próximo pagamento (ainda não importado)
+      const p = ord.find((x) => x.date >= it.date);
+      if (p) quitadas.set(p.id, [...(quitadas.get(p.id) ?? []), it]);
     }
   }
   const temItens = new Set(items.map((i) => i.import_batch_id));
