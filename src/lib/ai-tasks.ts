@@ -101,9 +101,10 @@ export async function aiRecomendarGastos(apiKey: string, fatos: string): Promise
 - "revisar": de 3 a 6 recorrências, assinaturas ou hábitos que podem ser revistos, renegociados ou cancelados, com estimativa de economia anual quando possível.
 - "dicas": de 3 a 5 formas práticas de controlar melhor esses gastos específicos (limites por categoria, alertas, metas semanais, troca de hábito, alternativas mais baratas, negociação), ligadas aos dados.
 - Itens marcados como "fora do total" são reembolsáveis: mencione apenas se houver valor alto pendente de reembolso.
+- Seja conciso: cada "detalhe" com no máximo 2 frases. Responda só com o JSON, sem texto antes ou depois.
 
 ${fatos}` }],
-    maxTokens: 2500,
+    maxTokens: 6000,
   });
   const j = parseJson<import("@/lib/gastos").Recomendacoes>(txt);
   return { resumo: String(j.resumo ?? ""), atencao: (j.atencao ?? []).slice(0, 6), revisar: (j.revisar ?? []).slice(0, 8), dicas: (j.dicas ?? []).slice(0, 6) };

@@ -36,14 +36,39 @@ export async function askClaude(apiKey: string, opts: { system?: string; content
     if (res.status === 400 && body.includes("credit")) throw new Error("Sem créditos na conta do Claude Console desta chave.");
     throw new Error(`Falha na IA (${res.status}).`);
   }
-  const json = (await res.json()) as { content: { type: string; text?: string }[] };
+  const bodyText = await res.text();
+  if (!bodyText) throw new Error("A IA não respondeu a tempo. Tente de novo em instantes.");
+  const json = JSON.parse(bodyText) as { content: { type: string; text?: string }[] };
   return json.content.filter((c) => c.type === "text").map((c) => c.text).join("");
 }
 
-/** Extrai o primeiro objeto/array JSON da resposta (a IA às vezes envolve em ```json). */
+/** Extrai o primeiro objeto/array JSON da resposta (a IA às vezes envolve em ```json ou a resposta vem cortada). */
 export function parseJson<T>(text: string): T {
   const m = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const raw = (m ? m[1] : text).trim();
+  let raw = (m ? m[1] : text.replace(/^[\s\S]*?```(?:json)?/, "")).trim();
   const start = raw.search(/[[{]/);
-  return JSON.parse(start > 0 ? raw.slice(start) : raw) as T;
+  if (start > 0) raw = raw.slice(start);
+  try { return JSON.parse(raw) as T; } catch (e) {
+    const fixed = repairJson(raw);
+    if (fixed !== null) return fixed as T;
+    throw e;
+  }
+}
+
+/** Fecha um JSON cortado no fim: corta no último valor completo e fecha chaves/colchetes abertos. */
+function repairJson(raw: string): unknown | null {
+  const ends: { i: number; stack: string }[] = [];
+  const stack: string[] = [];
+  let inStr = false, esc = false;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === "{" || c === "[") stack.push(c === "{" ? "}" : "]");
+    else if (c === "}" || c === "]") { stack.pop(); ends.push({ i, stack: stack.slice().reverse().join("") }); }
+  }
+  for (let k = ends.length - 1; k >= 0 && k >= ends.length - 300; k--) {
+    try { return JSON.parse(raw.slice(0, ends[k].i + 1) + ends[k].stack); } catch { /* tenta o anterior */ }
+  }
+  return null;
 }

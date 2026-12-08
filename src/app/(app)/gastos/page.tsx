@@ -10,6 +10,8 @@ import { Bar, Empty, Kpi, PageHeader, ScopeTabs } from "@/components/ui";
 import { TxTable } from "@/components/tx-table";
 import { IaButton } from "./ia-button";
 
+export const maxDuration = 60;
+
 type SP = Record<string, string | string[] | undefined>;
 const pct = (v: number, b: number) => (b > 0 ? `${Math.round((v / b) * 100)}%` : "—");
 
