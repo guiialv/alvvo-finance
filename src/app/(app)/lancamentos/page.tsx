@@ -120,6 +120,14 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
         </div>
       </div>
 
+      {cv.conciliacoes.filter((c) => !c.exata || c.pendentes > 0).map((c) => (
+        <p key={c.fatura} className="mb-3 rounded-2xl border border-[#e2d8c6] bg-surface px-4 py-2.5 text-[13px] text-ink/70">
+          <Link href={`/faturas/${c.fatura}`} className="font-medium text-brand">Fatura{c.vencimento ? ` com vencimento em ${c.vencimento.slice(8, 10)}/${c.vencimento.slice(5, 7)}` : ""}</Link>
+          {!c.exata ? `: o pagamento não fechou centavo a centavo com nenhum conjunto de compras lançadas até a data dele (diferença de ${formatBRL(Math.abs(c.diferencas.reduce((a, d) => a + d.diferenca, 0)))}). Foram usadas as compras até a data cuja soma mais se aproxima do valor pago. Confira a fatura no app do banco; fatura importada incompleta, juros ou saldo anterior também causam diferença.` : ""}
+          {c.exata && c.pendentes > 0 ? `: ${c.pendentes} ${c.pendentes === 1 ? "compra ainda não foi quitada" : "compras ainda não foram quitadas"} (entram no mês do próximo pagamento).` : ""}
+        </p>
+      ))}
+
       <details className="card mb-4" open={sp.novo === "1"} id="novo">
         <summary className="cursor-pointer text-sm font-medium text-brand">+ Novo lançamento</summary>
         <form action={createTransaction} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">

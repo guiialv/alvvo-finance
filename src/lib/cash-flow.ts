@@ -1,5 +1,6 @@
 import type { Ctx } from "@/lib/context";
 import { type Category, fetchAll, type Transaction } from "@/lib/data";
+import { conciliarFatura } from "@/lib/conciliar";
 
 type Tx = Transaction & { flow?: "entrada" | "saida" | null; reconciled_batch_id?: string | null };
 
@@ -18,6 +19,8 @@ export interface CashView {
   cartao: Transaction[];
   /** Pagamentos de fatura do período que foram abertos nas compras */
   pagamentosAbertos: Set<string>;
+  /** Resultado da conciliação das faturas pagas no período */
+  conciliacoes: { fatura: string; vencimento: string | null; exata: boolean; pendentes: number; diferencas: { pagamento: string; diferenca: number }[] }[];
 }
 
 /**
@@ -81,15 +84,21 @@ export async function toCashView(ctx: Ctx, txs: Transaction[], cats: Category[],
   const items = batchIds.length
     ? await fetchAll<Tx>(() => ctx.supabase.from("transactions").select("*").eq("household_id", ctx.household.id).in("import_batch_id", batchIds))
     : [];
-  // Cada compra vai para o primeiro pagamento da fatura feito na data da compra ou depois dela
+  // Conciliação item a item: quais compras cada pagamento quitou (a soma tem de bater com o valor pago)
   const quitadas = new Map<string, Tx[]>(); // pagamento -> compras
+  const conciliacoes: CashView["conciliacoes"] = [];
+  const infoBatch = new Map((batchIds.length ? await batches() : []).map((b) => [b.id, b] as [string, B]));
   for (const [b, ps] of porFatura) {
-    const ord = [...ps].sort((x, y) => x.date.localeCompare(y.date) || x.id.localeCompare(y.id));
-    for (const it of items.filter((i) => i.import_batch_id === b)) {
-      // Compra feita depois do último pagamento conhecido: será quitada no próximo pagamento (ainda não importado)
-      const p = ord.find((x) => x.date >= it.date);
-      if (p) quitadas.set(p.id, [...(quitadas.get(p.id) ?? []), it]);
-    }
+    const its = items.filter((i) => i.import_batch_id === b);
+    if (!its.length) continue;
+    const bi = infoBatch.get(b);
+    const total = bi?.current_total != null ? Number(bi.current_total) : bi?.statement_total != null ? Number(bi.statement_total) : null;
+    const r = conciliarFatura(
+      its.map((i) => ({ id: i.id, date: i.date, amount: Number(i.amount), parcela: !!i.installment_total })),
+      ps.map((x) => ({ id: x.id, date: x.date, amount: Math.abs(Number(x.amount)) })), total);
+    const byItem = new Map(its.map((i) => [i.id, i] as [string, Tx]));
+    for (const [pid, ids] of r.quitou) quitadas.set(pid, ids.map((id) => byItem.get(id)!).filter(Boolean));
+    if (ps.some((x) => cycles.includes(x.cycle))) conciliacoes.push({ fatura: b, vencimento: bi?.due_date ?? null, exata: r.exata, pendentes: r.pendentes.length, diferencas: r.diferencas });
   }
   const temItens = new Set(items.map((i) => i.import_batch_id));
   const cartao: Transaction[] = [];
@@ -142,5 +151,5 @@ export async function toCashView(ctx: Ctx, txs: Transaction[], cats: Category[],
     }
     out.push(t);
   }
-  return { txs: out, competencia, transfers, faturas, foraDoExtrato, cartao, pagamentosAbertos };
+  return { txs: out, competencia, transfers, faturas, foraDoExtrato, cartao, pagamentosAbertos, conciliacoes };
 }
